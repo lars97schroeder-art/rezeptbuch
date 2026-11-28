@@ -1893,6 +1893,7 @@ button.set-row:active { background: var(--wash); }
   mask: var(--i-chevron) center / contain no-repeat;
   transform: rotate(-90deg);
 }
+.set-row.main .set-title { font-weight: 700; }
 .set-row.action .set-title { color: var(--accent); font-weight: 600; }
 .set-row.danger .set-title { color: var(--bad); }
 

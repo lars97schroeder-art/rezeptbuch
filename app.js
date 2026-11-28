@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-11-29T13:00:00+01:00';
+const APP_BUILD_TIME = '2026-11-29T14:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -3095,15 +3095,15 @@ function openSettings(section) {
 
   const pages = {
     '': () => `
-      ${card(link('go-profil', 'Mein Profil', esc([userName() || 'Name fehlt', libraryName()].join(' · '))))}
-      ${card(link('go-anzeige', 'Anzeige', 'Farben, Textgröße, Startansicht')
-        + link('go-kochen', 'Kochmodus', 'Always on, Schriftgröße, Zutaten')
-        + link('timer-setup-btn', 'Timer einrichten', 'Einmalig für den iPhone-Timer'))}
-      ${card(link('go-rezepte', 'Rezepte', 'Verwalten, Kategorien, Food Match')
-        + link('go-daten', 'Daten und Offline', offline ? 'Offline-Modus ist an' : 'Offline-Modus, Sicherung, Fotos')
-        + link('go-bibliotheken', 'Bibliotheken', needsMove ? 'Umzug steht noch aus' : 'Wechseln, beitreten, teilen'))}
-      ${card(link('help-btn', 'Hilfe und Gesten', 'Was Wischen, Halten und Tippen tun')
-        + link('wish-btn', 'Wünsch dir was von Lars', 'Ideen und Wünsche für die App'))}
+      ${card(link('go-profil', 'Mein Profil', esc([userName() || 'Name fehlt', libraryName()].join(' · ')), 'nav main'))}
+      ${card(link('go-anzeige', 'Anzeige', 'Farben, Textgröße, Startansicht', 'nav main')
+        + link('go-kochen', 'Kochmodus', 'Always on, Schriftgröße, Zutaten', 'nav main')
+        + link('timer-setup-btn', 'Timer einrichten', 'Einmalig für den iPhone-Timer', 'nav main'))}
+      ${card(link('go-rezepte', 'Rezepte', 'Verwalten, Kategorien, Food Match', 'nav main')
+        + link('go-daten', 'Daten und Offline', offline ? 'Offline-Modus ist an' : 'Offline-Modus, Sicherung, Fotos', 'nav main')
+        + link('go-bibliotheken', 'Bibliotheken', needsMove ? 'Umzug steht noch aus' : 'Wechseln, beitreten, teilen', 'nav main'))}
+      ${card(link('help-btn', 'Hilfe und Gesten', 'Was Wischen, Halten und Tippen tun', 'nav main')
+        + link('wish-btn', 'Wünsch dir was von Lars', 'Ideen und Wünsche für die App', 'nav main'))}
 
       <div class="set-bottom">
         <button type="button" class="set-update" id="refresh-btn">Nach Updates suchen</button>
