@@ -104,6 +104,7 @@ function openJoinDialog(first = false) {
     <div class="ed-cat-new join-code"><input name="code" placeholder="Code einfügen" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
     <div class="ed-cat-new join-name" hidden><input name="title" maxlength="32" placeholder="Name deiner Bibliothek" autocomplete="off"></div>
     <div class="ed-modal-buttons">${first ? '' : '<button type="button" class="ed-modal-cancel">Abbrechen</button>'}<button type="submit" class="ed-modal-ok">Beitreten</button></div>
+    ${first ? '<p class="setup-help">Noch keinen Code? Frag Lars, dann bekommst du deine eigene Bibliothek.</p>' : ''}
   </form>`;
   document.body.appendChild(box);
   box.querySelector('.ed-modal-cancel')?.addEventListener('click', () => box.remove());
@@ -143,6 +144,9 @@ function openJoinDialog(first = false) {
         toast('Richte ein …');
         await setUpLibrary(pending.repo, pending.token, name);
         rememberLibrary({ ...pending, name });
+        // nach dem Neuladen Klassiker anbieten (nicht für die erste Bibliothek)
+        const chosen = localStorage.getItem(ACTIVE_LIBRARY_KEY);
+        if (chosen !== 'main') localStorage.setItem(libKey(CLASSICS_OFFER, { id: chosen }), 'true');
       }
       reloadApp();
     } catch (err) {
@@ -271,7 +275,7 @@ function openCopyDialog(recipes, done) {
       modal.remove();
       const target = targets.find(l => l.id === b.dataset.id);
       try {
-        const lost = await copyRecipes(recipes, target);
+        const { lost } = await copyRecipes(recipes, target);
         toast(lost ? `Kopiert, aber ${lost} Fotos fehlen` : `Nach „${libraryName(target)}“ kopiert ✓`);
         done?.();
       } catch (err) {
@@ -282,7 +286,8 @@ function openCopyDialog(recipes, done) {
 }
 
 let copying = false;
-async function copyRecipes(recipes, target) {
+// source: Bibliothek, aus der die Fotos kommen. Liefert { lost, ids }
+async function copyRecipes(recipes, target, source = activeLibrary()) {
   if (copying) throw new Error('Es wird gerade schon kopiert');
   copying = true;
   try {
@@ -307,7 +312,7 @@ async function copyRecipes(recipes, target) {
       const images = [];
       for (const [i, path] of imagesOf(r).entries()) {
         try {
-          const res = await fetch(assetURL(path));
+          const res = await fetch(assetURL(path, source));
           if (!res.ok) throw new Error(res.status);
           const base64 = await blobToBase64(await res.blob());
           const to = `data/images/${id}-${stamp}-${i}.jpg`;
@@ -316,7 +321,8 @@ async function copyRecipes(recipes, target) {
         } catch (e) { lost++; }
       }
       const now = new Date().toISOString();
-      const copy = { ...r, id, images, image: images[0] || '', created: now, updated: now, createdBy: userName(), updatedBy: userName() };
+      const { classic, ...original } = r;
+      const copy = { ...original, id, images, image: images[0] || '', created: now, updated: now, createdBy: userName(), updatedBy: userName() };
       // Verknüpfungen nur zu Rezepten, die mitkommen
       const related = (r.related || []).map(x => newIds.get(x)).filter(Boolean);
       if (related.length) copy.related = related; else delete copy.related;
@@ -330,7 +336,7 @@ async function copyRecipes(recipes, target) {
     json.updated = new Date().toISOString();
     await writeRepoJSON(repo, token, 'data/recipes.json', json,
       `${copies.length === 1 ? copies[0].title : copies.length + ' Rezepte'} kopiert (vom Handy)`, file?.sha);
-    return lost;
+    return { lost, ids: copies.map(c => c.id) };
   } finally {
     copying = false;
   }
@@ -343,4 +349,84 @@ function blobToBase64(blob) {
     reader.onerror = reject;
     reader.readAsDataURL(blob);
   });
+}
+
+/* ---------- Klassiker für neue Bibliotheken ---------- */
+
+// Ausgewählt wird in der ersten Bibliothek: Häkchen "Klassiker" im Rezept.
+// Diese drei gelten, solange dort nichts anderes eingestellt ist
+const CLASSIC_DEFAULTS = ['spaghetti-carbonara', 'bolognese', 'schnitzel'];
+const CLASSICS_SOURCE = { id: 'classics', repo: DATA_REPO };
+const CLASSICS_OFFER = 'rezeptbuch-offer-classics';
+const isClassic = r => r.classic ?? CLASSIC_DEFAULTS.includes(r.id);
+
+// Immer der aktuelle Stand aus der ersten Bibliothek (öffentlich lesbar)
+async function loadClassics() {
+  const res = await fetch(`${assetURL('data/recipes.json', CLASSICS_SOURCE)}?t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Die Klassiker sind gerade nicht abrufbar');
+  return (await res.json()).recipes.filter(isClassic);
+}
+
+// Beim Start: frisch eingerichtete Bibliotheken bekommen einmal das Angebot
+function offerClassics() {
+  if (localStorage.getItem(libKey(CLASSICS_OFFER)) === 'true' && ghToken()) openClassicsDialog();
+}
+
+async function openClassicsDialog() {
+  if (document.querySelector('.classics-dialog')) return;
+  const modal = document.createElement('div');
+  modal.className = 'ed-modal-overlay classics-dialog';
+  modal.innerHTML = `<div class="ed-modal">
+    <h3>Ein paar Klassiker?</h3>
+    <p class="setting-hint">Magst du diese Rezepte gleich in deiner Bibliothek haben? Du kannst sie später ändern oder löschen.</p>
+    <div class="classics-list"><p class="setting-hint">Lade …</p></div>
+    <div class="ed-modal-buttons"><button type="button" class="ed-modal-cancel">Nein danke</button><button type="button" class="ed-modal-ok" disabled>Übernehmen</button></div>
+  </div>`;
+  document.body.appendChild(modal);
+  const answered = () => {
+    localStorage.removeItem(libKey(CLASSICS_OFFER));
+    modal.remove();
+  };
+  modal.querySelector('.ed-modal-cancel').onclick = answered;
+  const list = modal.querySelector('.classics-list');
+  const ok = modal.querySelector('.ed-modal-ok');
+  let classics;
+  try { classics = await loadClassics(); }
+  catch (e) {
+    // Angebot bleibt gemerkt und kommt beim nächsten Start wieder
+    list.innerHTML = '<p class="setting-hint">Gerade nicht abrufbar. Versuch es später unter Einstellungen → Rezepte.</p>';
+    modal.querySelector('.ed-modal-cancel').onclick = () => modal.remove();
+    modal.querySelector('.ed-modal-cancel').textContent = 'Schließen';
+    return;
+  }
+  const have = new Set(data.recipes.map(r => r.title.trim().toLowerCase()));
+  list.innerHTML = classics.map((r, i) => {
+    const known = have.has(r.title.trim().toLowerCase());
+    const photo = imagesOf(r)[0];
+    return `<label class="lib-row">
+      <input type="checkbox" data-i="${i}" ${known ? '' : 'checked'}>
+      ${photo ? `<img src="${esc(assetURL(photo, CLASSICS_SOURCE))}" alt="">` : `<span class="lib-thumb">${emojiFor(r)}</span>`}
+      <span class="lib-text">${esc(r.title)}<small>${known ? 'hast du schon' : MODES[recipeMode(r)].label}</small></span>
+    </label>`;
+  }).join('') || '<p class="setting-hint">Noch keine Klassiker ausgewählt.</p>';
+  const chosen = () => [...list.querySelectorAll('input:checked')].map(c => classics[Number(c.dataset.i)]);
+  const update = () => { ok.disabled = !chosen().length; };
+  list.onchange = update;
+  update();
+  ok.onclick = async () => {
+    const picked = chosen();
+    answered();
+    try {
+      const { ids } = await copyRecipes(picked, activeLibrary(), CLASSICS_SOURCE);
+      await checkAndUpdateIfNeeded({ quiet: true });
+      toastUndo(ids.length === 1 ? '1 Klassiker übernommen' : `${ids.length} Klassiker übernommen`, async () => {
+        const added = new Set(ids);
+        if (await libCommit('Klassiker wieder entfernt (vom Handy)', remote => {
+          remote.recipes = remote.recipes.filter(r => !added.has(r.id));
+        })) toast('Wieder entfernt ✓');
+      }, { ms: 8000 });
+    } catch (err) {
+      toast('Nicht übernommen: ' + err.message);
+    }
+  };
 }

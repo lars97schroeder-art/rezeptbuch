@@ -165,9 +165,8 @@ function wireCookPhoto(body, id) {
 
 function renderCookIngredients(container) {
   container.innerHTML = cook.ingredients.map((text, i) => {
-    // Zwischenüberschrift: "*Teig" oder eine reine GROSSBUCHSTABEN-Zeile
-    const heading = text.match(/^\*\s*(.+)/) || (/^[A-ZÄÖÜ][A-ZÄÖÜ .:&()-]{3,}$/.test(text) ? [text, text] : null);
-    if (heading) return `<div class="cook-heading">${esc(heading[1])}</div>`;
+    const heading = ingredientHeading(text);
+    if (heading) return `<div class="cook-heading">${esc(heading)}</div>`;
     return `<label class="cook-ing"><input type="checkbox" data-i="${i}" ${cook.checked.has(i) ? 'checked' : ''}><span>${esc(text)}</span></label>`;
   }).join('') || '<p class="cook-note">Keine Zutaten eingetragen.</p>';
   for (const input of container.querySelectorAll('input')) {

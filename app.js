@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-11-27T22:00:00+01:00';
+const APP_BUILD_TIME = '2026-11-29T12:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -135,15 +135,22 @@ function randomImage(r) {
 // Zutaten mit Zwischenüberschriften: eine Zeile, die mit "*" beginnt
 // (z.B. "*Teig"), wird als Oberkategorie gerendert statt als Zutat —
 // praktisch für Rezepte mit mehreren Teilen (Teig + Füllung o.ä.)
+// Zwischenüberschrift: "*Teig", "Für den Teig:" oder eine reine GROSSBUCHSTABEN-Zeile
+function ingredientHeading(text) {
+  const marked = text.match(/^\*\s*(.+)/) || text.match(/^([^\d:]{3,40}):$/);
+  if (marked) return marked[1].replace(/:$/, '');
+  return /^[A-ZÄÖÜ][A-ZÄÖÜ .&()-]{3,}$/.test(text) && /[A-ZÄÖÜ]{3}/.test(text) ? text : null;
+}
+
 function ingredientsHTML(ingredients) {
   let html = '';
   let listOpen = false;
   for (const raw of ingredients) {
     const text = String(raw).trim();
-    const heading = text.match(/^\*\s*(.+)/);
+    const heading = ingredientHeading(text);
     if (heading) {
       if (listOpen) { html += '</ul>'; listOpen = false; }
-      html += `<div class="ingredient-heading">${esc(heading[1])}</div>`;
+      html += `<div class="ingredient-heading">${esc(heading)}</div>`;
     } else {
       if (!listOpen) { html += '<ul>'; listOpen = true; }
       html += `<li>${esc(text)}</li>`;
@@ -483,9 +490,7 @@ function filtered() {
   return data.recipes.filter(r => {
     if (recipeMode(r) !== mode) return false;
     if (activeCategory !== 'Alle' && !recipeCategories(r).includes(activeCategory)) return false;
-    if (!q) return true;
-    const hay = [r.title, ...recipeCategories(r), ...(r.ingredients || [])].join(' ').toLowerCase();
-    return hay.includes(q);
+    return !q || matchesQuery(r, q);
   });
 }
 
@@ -572,6 +577,47 @@ function setupScrollLabel() {
   window.addEventListener('scroll', updateLabel, { passive: true });
 }
 
+// Eine Kachel für ein Rezept oder eine Gruppe
+function recipeCard(item, showMode = false) {
+  const card = document.createElement('article');
+  card.className = 'card';
+  if (item.group) {
+    const groupImgs = item.members.flatMap(m => imagesOf(m)).map(p => assetURL(p));
+    card.innerHTML = groupImgs.length
+      ? `<img class="photo" src="${esc(groupImgs[Math.floor(Math.random() * groupImgs.length)])}" alt="" loading="lazy"${emojiBackdrop(emojiFor(item.members[0]))}>`
+      : `<div class="photo placeholder">${emojiFor(item.members[0])}</div>`;
+    const info = document.createElement('div');
+    info.className = 'info';
+    info.innerHTML = `<div class="title">${esc(item.group)}</div>
+      <div class="meta">${item.members.length} ${item.members.length === 1 ? 'Variante' : 'Varianten'} ›</div>`;
+    card.appendChild(info);
+    card.onclick = () => openGroup(item.group);
+  } else {
+    const r = item.recipe;
+    const cover = assetURL(randomImage(r));
+    card.innerHTML = cover
+      ? `<img class="photo" src="${esc(cover)}" alt="" loading="lazy"${emojiBackdrop(emojiFor(r))}>`
+      : `<div class="photo placeholder">${emojiFor(r)}</div>`;
+    const info = document.createElement('div');
+    info.className = 'info';
+    const meta = [showMode ? MODES[recipeMode(r)]?.label : '', categoryLabel(r), displayDuration(r.time)].filter(Boolean).join(' · ');
+    info.innerHTML = `<div class="title">${titleWithEmoji(r)}</div>` +
+      (meta ? `<div class="meta">${esc(meta)}</div>` : '');
+    card.appendChild(info);
+    card.onclick = () => openRecipe(r.id);
+  }
+  // Neu/Update-Hinweis: Umrandung + Ecken-Badge (für einen Tag)
+  const badge = itemBadge(item);
+  if (badge) {
+    card.classList.add('badge-' + badge);
+    const b = document.createElement('span');
+    b.className = 'card-badge ' + badge;
+    b.textContent = badge === 'neu' ? 'Neu' : 'Update';
+    card.appendChild(b);
+  }
+  return card;
+}
+
 function render() {
   // Kategorie-Chips
   const chips = $('#chips');
@@ -591,65 +637,69 @@ function render() {
 
   if (!data.recipes.length) {
     grid.innerHTML = `<div class="empty">Noch keine Rezepte.<br>
-      ${isEditModeEnabled() ? 'Leg mit dem Plus los, auch viele auf einmal.' : 'Mit Internetverbindung werden sie geladen.'}</div>`;
-  } else if (!items.length) {
+      ${isEditModeEnabled() ? 'Leg mit dem Plus los, auch viele auf einmal.' : 'Mit Internetverbindung werden sie geladen.'}
+      ${isEditModeEnabled() && activeLibrary().id !== 'main' ? '<button type="button" class="empty-add classics-open">Klassiker übernehmen</button>' : ''}</div>`;
+    grid.querySelector('.classics-open')?.addEventListener('click', () => openClassicsDialog());
+  } else if (!items.length && !query.trim()) {
     grid.innerHTML = `<div class="empty">Nichts gefunden.</div>`;
   }
 
   // Scroll-Label orientiert sich am linken Rezept der Zeile (alphabetische Sortierung)
   const showDividers = sortMode === 'alpha' && activeCategory === 'Alle' && !query.trim();
 
-  for (const item of items) {
-    const card = document.createElement('article');
-    card.className = 'card';
-    if (item.group) {
-      const groupImgs = item.members.flatMap(m => imagesOf(m)).map(p => assetURL(p));
-      card.innerHTML = groupImgs.length
-        ? `<img class="photo" src="${esc(groupImgs[Math.floor(Math.random() * groupImgs.length)])}" alt="" loading="lazy">`
-        : `<div class="photo placeholder">${emojiFor(item.members[0])}</div>`;
-      const info = document.createElement('div');
-      info.className = 'info';
-      info.innerHTML = `<div class="title">${esc(item.group)}</div>
-        <div class="meta">${item.members.length} ${item.members.length === 1 ? 'Variante' : 'Varianten'} ›</div>`;
-      card.appendChild(info);
-      card.onclick = () => openGroup(item.group);
-    } else {
-      const r = item.recipe;
-      const cover = assetURL(randomImage(r));
-      card.innerHTML = cover
-        ? `<img class="photo" src="${esc(cover)}" alt="" loading="lazy">`
-        : `<div class="photo placeholder">${emojiFor(r)}</div>`;
-      const info = document.createElement('div');
-      info.className = 'info';
-      const meta = [categoryLabel(r), displayDuration(r.time)].filter(Boolean).join(' · ');
-      info.innerHTML = `<div class="title">${titleWithEmoji(r)}</div>` +
-        (meta ? `<div class="meta">${esc(meta)}</div>` : '');
-      card.appendChild(info);
-      card.onclick = () => openRecipe(r.id);
-    }
-    // Neu/Update-Hinweis: Umrandung + Ecken-Badge (für einen Tag)
-    const badge = itemBadge(item);
-    if (badge) {
-      card.classList.add('badge-' + badge);
-      const b = document.createElement('span');
-      b.className = 'card-badge ' + badge;
-      b.textContent = badge === 'neu' ? 'Neu' : 'Update';
-      card.appendChild(b);
-    }
-    grid.appendChild(card);
-  }
-
-  // „＋ Neues Rezept“-Kachel, wenn Bearbeiten auf diesem Gerät aktiviert ist
-  if (window.editorGridCard) {
-    const addCard = window.editorGridCard();
-    if (addCard) grid.appendChild(addCard);
-  }
+  for (const item of items) grid.appendChild(recipeCard(item));
+  if (query.trim() && data.recipes.length) showMoreHits(grid, items.length);
 
   $('#status').textContent = data.recipes.length
     ? `${data.recipes.length} Rezepte · Stand: ${data.updated ? new Date(data.updated).toLocaleString('de-DE', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–'}`
     : '';
 
+  renderAddButton();
   setupScrollLabel();
+}
+
+// Fester Plus-Knopf unten rechts, solange man bearbeiten darf
+function renderAddButton() {
+  let button = $('#add-recipe');
+  if (!button) {
+    button = document.createElement('button');
+    button.id = 'add-recipe';
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Neues Rezept');
+    button.textContent = '+';
+    button.onclick = () => openEditor();
+    document.body.appendChild(button);
+  }
+  button.hidden = !isEditModeEnabled();
+}
+
+// Unter der Suche: Treffer aus anderen Bereichen/Kategorien, sonst ähnlich
+// Geschriebenes, sonst gleich neu anlegen
+function showMoreHits(grid, found) {
+  const q = query.trim();
+  const shown = new Set(filtered().map(r => r.id));
+  const heading = text => grid.insertAdjacentHTML('beforeend', `<h2 class="grid-heading">${text}</h2>`);
+  const add = list => list.slice(0, 40).forEach(r => grid.appendChild(recipeCard({ recipe: r }, true)));
+  const others = data.recipes.filter(r => !shown.has(r.id) && matchesQuery(r, q));
+  if (others.length) {
+    heading(found ? 'Weitere Treffer' : 'Gefunden in anderen Bereichen');
+    add(others);
+  }
+  if (found || others.length) return;
+  const similar = data.recipes.filter(r => roughlyMatches(r, q))
+    .sort((a, b) => (recipeMode(b) === mode) - (recipeMode(a) === mode));
+  if (similar.length) {
+    heading('Meintest du vielleicht?');
+    add(similar);
+    return;
+  }
+  grid.insertAdjacentHTML('beforeend', `<div class="empty">Nichts gefunden.
+    ${isEditModeEnabled() ? `<button type="button" class="empty-add">„${esc(q)}“ als neues Rezept anlegen</button>` : ''}</div>`);
+  grid.querySelector('.empty-add')?.addEventListener('click', () => {
+    openEditor();
+    const title = $('#ed-title');
+    if (title) title.value = q.charAt(0).toUpperCase() + q.slice(1);
+  });
 }
 
 /* ---------- Detailansicht ---------- */
@@ -933,7 +983,11 @@ function renderDetail(id, opts = {}) {
     <div class="detail-body">
       <h2>${titleWithEmoji(r)}</h2>
       ${meta ? `<div class="detail-meta">${esc(meta)}</div>` : ''}
-      ${typeof canCook === 'function' && canCook(r) ? '<button type="button" class="cook-start">Kochen starten</button>' : ''}
+      <div class="detail-main-actions">
+        ${typeof canCook === 'function' && canCook(r) ? '<button type="button" class="cook-start">Kochen starten</button>' : ''}
+        ${isEditModeEnabled() ? '<button type="button" class="plan-add">In den Wochenplan</button>' : ''}
+      </div>
+      ${emptyRecipeHTML(r)}
       ${(r.ingredients || []).length ? `<h3>Zutaten</h3>
         ${ingredientsHTML(r.ingredients)}` : ''}
       ${(r.steps || []).length ? `<h3>Zubereitung</h3>
@@ -967,6 +1021,8 @@ function renderDetail(id, opts = {}) {
   }
   wirePhotoDots(el);
   el.querySelector('.cook-start')?.addEventListener('click', () => openCook(id));
+  el.querySelector('.plan-add')?.addEventListener('click', () => openPlanDialog(id));
+  wireEmptyRecipe(el, id);
   el.querySelectorAll('img.detail-photo').forEach((img, i) => { img.onclick = () => openLightbox(i); });
   if (window.editorEnhanceDetail) window.editorEnhanceDetail(el, id);
   el.hidden = false;
@@ -1326,9 +1382,11 @@ function openTinder() {
 // Welche Woche gerade im Wochenplan angezeigt wird (Standard: aktuelle Woche)
 let weekplanViewDate = new Date();
 let weekplanViewKey = null;
+let weekplanShowPast = false;
 
 function openWeekplan() {
   weekplanViewDate = new Date(); // beim Öffnen immer zurück auf die laufende Woche
+  weekplanShowPast = false;
   clearWeekplanUpdateDot();
   rememberScroll();
   renderWeekplan();
@@ -2232,6 +2290,8 @@ function renderWeekplan(skipSync = false) {
   ];
 
   let daysHTML = '';
+  let pastHTML = ''; // vergangene Tage der laufenden Woche, eingeklappt
+  let pastCount = 0;
   for (let di = 0; di < days.length; di++) {
     const day = days[di];
     const entries = weekplan[day.key] || [];
@@ -2266,7 +2326,7 @@ function renderWeekplan(skipSync = false) {
     // vergangenen Wochen, bei bereits gelaufenen Einzeltagen UND bei
     // ausgeblendeten Tagen — nur ansehen). Der Umschalt-Knopf selbst bleibt
     // oben rechts an der Karte immer voll sichtbar (eigener Layer, nicht gedimmt).
-    daysHTML += `
+    const dayHTML = `
       <div class="weekplan-day${isOff ? ' day-off' : ''}${isPastDay ? ' past-day' : ''}${isToday ? ' is-today' : ''}" data-day="${day.key}">
         ${noEdit ? '' : `<button class="weekplan-day-toggle" data-day="${day.key}" aria-label="${isOff ? 'Tag wieder einblenden' : 'Tag ausblenden'}">${isOff ? '+' : '−'}</button>`}
         <div class="weekplan-day-inner">
@@ -2282,6 +2342,8 @@ function renderWeekplan(skipSync = false) {
           </div>
         </div>
       </div>`;
+    if (istAktuelleWoche && isPastDay) { pastHTML += dayHTML; pastCount++; }
+    else daysHTML += dayHTML;
   }
 
   el.innerHTML = `
@@ -2299,6 +2361,9 @@ function renderWeekplan(skipSync = false) {
       <div class="weekplan-draghint">⠿ gedrückt halten zum Verschieben</div>
       ${changedByText(WEEKPLAN_BY_KEY) ? `<div class="changed-by">${esc(changedByText(WEEKPLAN_BY_KEY))}</div>` : ''}
       <div class="weekplan-container">
+        ${pastCount ? `<button type="button" class="weekplan-past-toggle" aria-expanded="${weekplanShowPast}">${weekplanShowPast
+          ? 'Vergangene Tage ausblenden' : pastCount === 1 ? '1 vergangenen Tag anzeigen' : `${pastCount} vergangene Tage anzeigen`}</button>
+        <div class="weekplan-past"${weekplanShowPast ? '' : ' hidden'}>${pastHTML}</div>` : ''}
         ${daysHTML}
       </div>
 
@@ -2325,6 +2390,11 @@ function renderWeekplan(skipSync = false) {
     flushBacklogUpload();
     closeOverlay();
   };
+
+  el.querySelector('.weekplan-past-toggle')?.addEventListener('click', () => {
+    weekplanShowPast = !weekplanShowPast;
+    renderWeekplan(true);
+  });
 
   const backlogCtl = wireBacklogList(el, weekplan);
 
@@ -2895,14 +2965,14 @@ function toast(msg) {
 
 // Hinweis mit "Rückgängig"-Knopf. scope 'editor': verschwindet, sobald der
 // Editor zugeht (dort gelöschte Dinge lassen sich nur darin zurückholen)
-function toastUndo(msg, undo, { ms = 6000, scope = '' } = {}) {
+function toastUndo(msg, undo, { ms = 6000, scope = '', label = 'Rückgängig' } = {}) {
   toast(msg);
   const t = $('#toast');
   t.dataset.scope = scope;
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'toast-undo';
-  btn.textContent = 'Rückgängig';
+  btn.textContent = label;
   btn.onclick = () => { t.hidden = true; clearTimeout(toastTimer); undo(); };
   t.appendChild(btn);
   clearTimeout(toastTimer);
@@ -3047,7 +3117,7 @@ function openSettings(section) {
       ${link('name-btn', 'Mein Name', esc(userName() || 'Noch nicht eingetragen'))}
       ${hasToken && !offline
         ? link('libname-btn', 'Name der Bibliothek', esc(libraryName()))
-        : `<div class="set-block"><span class="set-title">Name der Bibliothek</span><span class="set-hint">${esc(libraryName())} · ändern geht nur online und mit Token</span></div>`}`),
+        : `<div class="set-block"><span class="set-title">Name der Bibliothek</span><span class="set-hint">${esc(libraryName())} · ändern geht nur online und mit Zugang</span></div>`}`),
 
     anzeige: () => card(`
       <div class="set-block">
@@ -3084,7 +3154,9 @@ function openSettings(section) {
 
     rezepte: () => card(`
       ${hasToken && !offline
-        ? link('bulk-btn', 'Mehrere hinzufügen', 'Namen oder Links als Liste') + link('lib-recipes-btn', 'Rezepte verwalten', 'Kopieren oder löschen')
+        ? link('bulk-btn', 'Mehrere hinzufügen', 'Namen oder Links als Liste')
+          + (activeLibrary().id !== 'main' ? link('classics-btn', 'Klassiker hinzufügen', 'Bewährte Rezepte übernehmen') : '')
+          + link('lib-recipes-btn', 'Rezepte verwalten', 'Kopieren oder löschen')
           + link('lib-cats-btn', 'Kategorien verwalten', 'Umbenennen, zusammenführen, entfernen')
         : `<div class="set-block"><span class="set-hint">Rezepte und Kategorien verwalten: ${offline ? 'im Offline-Modus nicht möglich' : 'braucht einen Zugang (siehe Bibliotheken)'}</span></div>`}
       ${link('tinder-cats-btn', 'Food Match', 'Kategorien vom Tindern ausschließen')}`),
@@ -3162,6 +3234,7 @@ function openSettings(section) {
 
   on('move-btn', 'click', () => openMoveDialog());
   on('bulk-btn', 'click', () => openBulkAdd());
+  on('classics-btn', 'click', () => openClassicsDialog());
   on('edit-toggle', 'change', ev => {
     localStorage.setItem(EDIT_ENABLED_KEY, ev.target.checked ? 'true' : 'false');
     render();
@@ -3470,6 +3543,7 @@ function openNameDialog() {
   box.className = first ? 'setup' : 'ed-modal-overlay';
   box.innerHTML = `<form class="${first ? 'setup-card' : 'ed-modal'}">
     <h3>${first ? 'Wie heißt du?' : 'Mein Name'}</h3>
+    ${first ? '<p class="setup-intro">Willkommen bei der <strong>Schlemmerliste</strong>: euer gemeinsames Rezeptbuch mit Wochenplan, Kochmodus und Food Match.</p>' : ''}
     <p class="setting-hint">So sehen andere, wer etwas geändert hat.</p>
     <div class="ed-cat-new"><input name="name" maxlength="30" autocomplete="given-name" placeholder="Dein Name" value="${esc(userName())}"></div>
     <div class="ed-modal-buttons">${first ? '' : '<button type="button" class="ed-modal-cancel">Abbrechen</button>'}<button type="submit" class="ed-modal-ok">${first ? 'Weiter' : 'Speichern'}</button></div>
@@ -3496,7 +3570,7 @@ function offerMove() {
 // Nach dem Namen: ohne Bibliothek erst einen Code erfragen
 function continueSetup() {
   if (!activeLibrary().repo) openJoinDialog(true);
-  else offerMove();
+  else { offerMove(); offerClassics(); }
 }
 
 // Neuer Name für die Bibliothek: gilt für alle, die sie nutzen

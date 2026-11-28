@@ -33,9 +33,9 @@ function ghHeaders() {
 // abgelaufenem Token 401, bei fehlenden Schreibrechten (z.B. Token ohne
 // "repo"-Recht oder falsches Repo) bewusst 404 statt 403.
 function ghErrorMessage(status, path) {
-  if (status === 401) return 'Token abgelaufen oder ungültig – bitte in den Einstellungen neu einrichten';
-  if (status === 403) return 'GitHub verweigert den Zugriff (Token-Rechte oder Limit erreicht)';
-  if (status === 404) return 'Token ohne Schreibrecht für das Repo (404) – bitte neuen Token mit "repo"-Recht einrichten';
+  if (status === 401) return 'Dein Zugang ist ungültig oder abgelaufen. Gib den Code unter Einstellungen → Bibliotheken neu ein';
+  if (status === 403) return 'GitHub verweigert gerade den Zugriff. Bitte später nochmal versuchen';
+  if (status === 404) return 'Kein Schreibrecht für diese Bibliothek. Frag nach einem neuen Code';
   if (status === 409 || status === 422) return 'Konflikt beim Speichern – bitte kurz warten und nochmal versuchen';
   return 'GitHub-Fehler ' + status + (path ? ' bei ' + path : '');
 }
@@ -147,6 +147,7 @@ async function askScanService(payload) {
   const text = await res.text();
   let body = null;
   try { body = JSON.parse(text); } catch (e) { /* unvollständige oder fremde Antwort */ }
+  if (res.status === 401) throw new Error('Kein Zugang. Prüfe den Code unter Einstellungen → Bibliotheken');
   if (!res.ok) throw new Error(readableScanError(body?.error) || 'Fehler ' + res.status);
   if (!body) throw new Error('Die Antwort der KI war unvollständig. Bitte nochmal versuchen');
   return body;
@@ -225,6 +226,16 @@ let edBusy = false;
 
 function closeEditor() {
   if ($('#toast').dataset.scope === 'editor') $('#toast').hidden = true;
+  const id = draft?.key;
+  if (saveDraft()) {
+    // erst nach dem Seitenwechsel anzeigen, sonst überschreibt ihn dieser
+    setTimeout(() => toastUndo('Entwurf gespeichert', () => {
+      storeDraft(id, null);
+      delete draftPhotos[id];
+      toast('Entwurf verworfen');
+    }, { label: 'Verwerfen' }), 0);
+  }
+  draft = null;
   edEl().hidden = true;
   if ($('#detail').hidden) document.body.style.overflow = '';
 }
@@ -268,6 +279,101 @@ function renderEdPhotos() {
     };
   }
 }
+
+/* ---------- Entwürfe: Getipptes geht beim Verlassen nicht verloren ---------- */
+
+const DRAFT_KEY = libKey('rezeptbuch-drafts');
+const DRAFT_MS = 14 * 24 * 60 * 60 * 1000;
+const DRAFT_FIELDS = ['title', 'bereich', 'emoji', 'time', 'servings', 'ingredients', 'steps', 'notes'];
+const draftPhotos = {}; // neue Fotos sind zu groß zum Speichern: nur bis zum Neustart
+let draft = null;       // { key, base (Ausgangsstand), baseUpdated } solange das Formular offen ist
+
+function allDrafts() {
+  try { return JSON.parse(localStorage.getItem(DRAFT_KEY)) || {}; } catch (e) { return {}; }
+}
+
+function readForm() {
+  if (!$('#ed-title')) return null;
+  const form = { keep: [...edKeep], neu: edNeu.length, categories: window.edSelectedCategories || [],
+    group: window.edSelectedGroup || '', related: window.edSelectedRelated || [] };
+  for (const name of DRAFT_FIELDS) form[name] = $('#ed-' + name).value;
+  form.classic = !!$('#ed-classic')?.checked;
+  return form;
+}
+
+function applyForm(form) {
+  for (const name of DRAFT_FIELDS) $('#ed-' + name).value = form[name] ?? '';
+  if ($('#ed-classic')) $('#ed-classic').checked = !!form.classic;
+  edKeep = [...(form.keep || [])];
+  edNeu = [...(draftPhotos[draft.key] || [])];
+  window.edSelectedCategories = [...(form.categories || [])];
+  window.edSelectedGroup = form.group || '';
+  window.edSelectedRelated = [...(form.related || [])];
+  renderCategoriesContainer();
+  renderGroupsContainer();
+  renderRelatedContainer();
+  renderEdPhotos();
+}
+
+function storeDraft(key, entry) {
+  const all = allDrafts();
+  for (const [k, d] of Object.entries(all)) if (Date.now() - d.ts > DRAFT_MS) delete all[k];
+  if (entry) all[key] = entry; else delete all[key];
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(all)); } catch (e) { /* Speicher voll */ }
+}
+
+// Liefert true, wenn es ungespeicherte Änderungen gibt
+function saveDraft() {
+  const form = draft && readForm();
+  if (!form) return false;
+  const changed = JSON.stringify(form) !== draft.base;
+  storeDraft(draft.key, changed ? { form, ts: Date.now(), baseUpdated: draft.baseUpdated } : null);
+  if (changed) draftPhotos[draft.key] = [...edNeu]; else delete draftPhotos[draft.key];
+  return changed;
+}
+
+function clearDraft() {
+  if (!draft) return;
+  storeDraft(draft.key, null);
+  delete draftPhotos[draft.key];
+  draft = null;
+}
+
+// Beim Öffnen: Ausgangsstand merken und einen passenden Entwurf zurückholen
+function startDraft(r) {
+  const key = r ? r.id : 'neu';
+  draft = { key, base: JSON.stringify(readForm()), baseUpdated: r?.updated || '' };
+  const saved = allDrafts()[key];
+  if (!saved || saved.baseUpdated !== draft.baseUpdated || Date.now() - saved.ts > DRAFT_MS) return;
+  const original = JSON.parse(draft.base);
+  applyForm(saved.form);
+  toastUndo('Entwurf wiederhergestellt', () => {
+    if (draft?.key !== key) return;
+    applyForm(original);
+    edNeu = [];
+    renderEdPhotos();
+    storeDraft(key, null);
+    delete draftPhotos[key];
+  }, { ms: 8000, scope: 'editor', label: 'Verwerfen' });
+}
+
+// "Abbrechen" verwirft bewusst, lässt sich aber zurückholen
+function discardAndLeave() {
+  if (!saveDraft()) { draft = null; return leaveEditorPage(); }
+  const { key } = draft;
+  const entry = allDrafts()[key];
+  const photos = draftPhotos[key];
+  clearDraft();
+  leaveEditorPage();
+  setTimeout(() => toastUndo('Änderungen verworfen', () => {
+    storeDraft(key, entry);
+    draftPhotos[key] = photos;
+    openEditor(key === 'neu' ? undefined : key);
+  }, { ms: 8000 }), 300);
+}
+
+document.addEventListener('input', e => { if (draft && e.target.closest('#editor')) saveDraft(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(); });
 
 function openEditor(id) {
   // Blockiere Bearbeitung im Offline-Modus
@@ -340,6 +446,8 @@ function openEditor(id) {
       <textarea id="ed-steps" rows="7">${r ? esc((r.steps || []).join('\n')) : ''}</textarea></div>
     <div class="ed-field"><label>Notizen</label>
       <input id="ed-notes" value="${r ? esc(r.notes || '') : ''}"></div>
+    ${activeLibrary().id === 'main' ? `<label class="ed-classic"><input type="checkbox" id="ed-classic" ${r && isClassic(r) ? 'checked' : ''}>
+      <span>Klassiker<small>wird neuen Bibliotheken angeboten</small></span></label>` : ''}
     <div class="ed-field"><label>Dazu passt auch</label>
       <div id="ed-related-container" class="ed-related-container"></div></div>
     <div class="ed-field"><label>Fotos</label>
@@ -410,13 +518,14 @@ function openEditor(id) {
     e.target.value = '';
     renderEdPhotos();
   };
-  el.querySelector('.ed-cancel').onclick = leaveEditorPage;
+  el.querySelector('.ed-cancel').onclick = discardAndLeave;
   el.querySelector('.ed-save').onclick = () => saveFromEditor(r ? r.id : null);
   const del = el.querySelector('.ed-delete');
   if (del) del.onclick = () => deleteFromEditor(r.id);
   el.hidden = false;
   el.scrollTop = 0;
   document.body.style.overflow = 'hidden';
+  startDraft(r);
 }
 
 /* ---------- Speichern / Löschen ---------- */
@@ -482,6 +591,9 @@ async function saveFromEditor(existingId) {
       notes: $('#ed-notes').value.trim(),
       bereich: $('#ed-bereich').value,
     };
+    // Klassiker-Häkchen nur speichern, wenn es vom Voreingestellten abweicht
+    const classic = $('#ed-classic') ? $('#ed-classic').checked : old?.classic;
+    if (classic !== undefined && classic !== CLASSIC_DEFAULTS.includes(id)) recipe.classic = classic;
     if (window.edSelectedGroup) recipe.group = window.edSelectedGroup;
     if (window.edSelectedRelated && window.edSelectedRelated.length) recipe.related = window.edSelectedRelated;
     // Hinzugefügt-Zeitpunkt: nur bei wirklich neuem Rezept setzen. Bestehende
@@ -517,6 +629,7 @@ async function saveFromEditor(existingId) {
       if (!images.includes(p)) ghDeleteFile(p, `Foto entfernt: ${title}`);
     }
 
+    clearDraft(); // gespeichert: der Entwurf hat ausgedient
     data = remote;
     saveLocal();
     const detailWasOpen = !$('#detail').hidden;
@@ -594,6 +707,7 @@ async function deleteFromEditor(id) {
       remote.recipes.splice(index, 1);
       await commitRemoteData(remote, sha, `${r.title} gelöscht (vom Handy)`);
     }
+    clearDraft();
     data = remote;
     saveLocal();
     // Editor UND die Seite des gelöschten Rezepts aus dem Verlauf nehmen
@@ -947,29 +1061,6 @@ function openRelatedSelector() {
 
   modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
 }
-
-window.editorGridCard = () => {
-  if (!isEditModeEnabled()) return null;
-  const card = document.createElement('article');
-  card.className = 'card add-card';
-
-  const photoDiv = document.createElement('div');
-  photoDiv.className = 'photo placeholder';
-  photoDiv.textContent = '＋';
-
-  const infoDiv = document.createElement('div');
-  infoDiv.className = 'info';
-
-  const titleDiv = document.createElement('div');
-  titleDiv.className = 'title';
-  titleDiv.textContent = 'Neues Rezept';
-
-  infoDiv.appendChild(titleDiv);
-  card.appendChild(photoDiv);
-  card.appendChild(infoDiv);
-  card.onclick = () => openEditor(null);
-  return card;
-};
 
 // Wird von renderDetail() aufgerufen: ✏️-Knopf in der Rezept-Ansicht
 window.editorEnhanceDetail = (el, id) => {

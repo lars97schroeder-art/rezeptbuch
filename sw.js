@@ -15,6 +15,7 @@ const SHELL_FILES = [
   'sharing.js',
   'bulk.js',
   'wishes.js',
+  'ux.js',
   'style.css',
   'fonts/fraunces-latin.woff2',
   'fonts/fraunces-italic-latin.woff2',
