@@ -452,7 +452,7 @@ function openEditor(id) {
       <div id="ed-related-container" class="ed-related-container"></div></div>
     <div class="ed-field"><label>Fotos</label>
       <div class="ed-photos" id="ed-photos"></div>
-      <input type="file" id="ed-photo-input" accept="image/*" multiple></div>
+      <div id="ed-photo-add">${photoButtonsHTML(true)}</div></div>
     <div class="ed-buttons">
       <button type="button" class="ed-cancel">Abbrechen</button>
       <button type="button" class="ed-save">Speichern</button>
@@ -510,14 +510,14 @@ function openEditor(id) {
     };
   }
 
-  $('#ed-photo-input').onchange = async e => {
-    for (const file of e.target.files) {
+  wirePhotoButtons($('#ed-photo-add'), async files => {
+    for (const file of files) {
       try { edNeu.push(await resizePhoto(file)); }
       catch (err) { toast('Foto-Fehler: ' + err.message); }
     }
-    e.target.value = '';
     renderEdPhotos();
-  };
+    saveDraft();
+  });
   el.querySelector('.ed-cancel').onclick = discardAndLeave;
   el.querySelector('.ed-save').onclick = () => saveFromEditor(r ? r.id : null);
   const del = el.querySelector('.ed-delete');

@@ -49,6 +49,31 @@ function emojiBackdrop(emoji) {
   return ` style="background-image:url('data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27')}')"`;
 }
 
+/* ---------- Foto aufnehmen oder hochladen ---------- */
+
+// Zwei Knöpfe statt eines Auswahlfelds: "aufnehmen" öffnet gleich die Kamera
+const photoButtonsHTML = (multiple = false) => `<div class="photo-buttons">
+  <button type="button" class="photo-take">Foto aufnehmen</button>
+  <button type="button" class="photo-pick">Foto hochladen</button>
+  <input type="file" class="photo-camera" accept="image/*" capture="environment" hidden>
+  <input type="file" class="photo-library" accept="image/*"${multiple ? ' multiple' : ''} hidden>
+</div>`;
+
+function wirePhotoButtons(container, onFiles) {
+  const camera = container.querySelector('.photo-camera');
+  const library = container.querySelector('.photo-library');
+  if (!camera) return;
+  container.querySelector('.photo-take').onclick = () => camera.click();
+  container.querySelector('.photo-pick').onclick = () => library.click();
+  for (const input of [camera, library]) {
+    input.onchange = async () => {
+      const files = [...input.files];
+      input.value = '';
+      if (files.length) await onFiles(files);
+    };
+  }
+}
+
 /* ---------- Rezept ohne Inhalt ---------- */
 
 const hasRecipeContent = r => !!((r.ingredients || []).length || (r.steps || []).length || r.notes);
@@ -59,9 +84,8 @@ function emptyRecipeHTML(r) {
     <p>Hier fehlen noch die Zutaten und die Zubereitung.</p>
     <div class="recipe-empty-buttons">
       <button type="button" class="recipe-add-text">Zutaten ergänzen</button>
-      ${imagesOf(r).length ? '' : `<button type="button" class="recipe-add-photo">Foto hinzufügen</button>
-        <input type="file" class="recipe-photo-input" accept="image/*" hidden>`}
     </div>
+    ${imagesOf(r).length ? '' : photoButtonsHTML()}
   </div>`;
 }
 
@@ -72,15 +96,12 @@ function wireEmptyRecipe(el, id) {
     field?.scrollIntoView({ block: 'center' });
     field?.focus({ preventScroll: true });
   });
-  const input = el.querySelector('.recipe-photo-input');
-  el.querySelector('.recipe-add-photo')?.addEventListener('click', () => input.click());
-  input?.addEventListener('change', async () => {
-    const file = input.files[0];
-    input.value = '';
-    if (!file) return;
+  const box = el.querySelector('.recipe-empty');
+  if (!box) return;
+  wirePhotoButtons(box, async files => {
     showToastWithoutTimeout('Foto wird hochgeladen …');
     try {
-      await addPhotoToRecipe(id, file);
+      await addPhotoToRecipe(id, files[0]);
       toast('Foto gespeichert ✓');
     } catch (err) {
       toast('Nicht gespeichert: ' + err.message);
