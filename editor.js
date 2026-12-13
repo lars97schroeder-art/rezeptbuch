@@ -549,6 +549,11 @@ async function saveFromEditor(existingId) {
   if (!title) return toast('Titel fehlt');
   const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
   edBusy = true;
+  // Knopf pulsiert, solange gespeichert wird
+  const saveBtn = $('.ed-save');
+  saveBtn?.classList.remove('save-failed', 'saved');
+  saveBtn?.classList.add('saving');
+  if (saveBtn) saveBtn.textContent = 'Speichere …';
   try {
     toast('Lade aktuellen Stand …');
     const { sha, json: remote } = await freshRemoteData();
@@ -632,6 +637,14 @@ async function saveFromEditor(existingId) {
     clearDraft(); // gespeichert: der Entwurf hat ausgedient
     data = remote;
     saveLocal();
+    // Geändertes Rezept: Knopf wird grün und pulsiert einmal kräftig, dann zu
+    if (old && saveBtn) {
+      saveBtn.classList.remove('saving');
+      saveBtn.classList.add('saved');
+      saveBtn.textContent = '✓ Gespeichert';
+      $('#toast').hidden = true; // "Speichere …" ist erledigt
+      await new Promise(done => setTimeout(done, 850));
+    }
     const detailWasOpen = !$('#detail').hidden;
     const fromOverlay = history.state?.view === 'overlay';
     closeEditor();
@@ -648,9 +661,16 @@ async function saveFromEditor(existingId) {
     // z. B. "+ Neues Rezept" von der Übersicht: Editor-Eintrag wird zum Rezept
     else replaceView({ view: 'recipe', id: recipe.id });
     render();
-    celebrate({ emoji: emojiFor(recipe), kind: old ? 'gespeichert' : 'neu', title: recipe.title });
+    // Neues Rezept: Feier-Bildschirm mit Konfetti
+    if (!old) celebrate({ emoji: emojiFor(recipe), kind: 'neu', title: recipe.title });
   } catch (e) {
     toast('Fehler: ' + e.message);
+    if (saveBtn) {
+      saveBtn.classList.remove('saving');
+      saveBtn.textContent = 'Speichern';
+      void saveBtn.offsetWidth;
+      saveBtn.classList.add('save-failed');
+    }
   } finally {
     edBusy = false;
   }
