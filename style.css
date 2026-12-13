@@ -1615,7 +1615,7 @@ img.detail-photo { cursor: zoom-in; }
 
 .ed-text { font-size: calc(15px * var(--fs, 1)); line-height: 1.55; color: var(--muted); }
 
-.ed-scan-link-row { display: flex; gap: 8px; flex: 0 0 100%; }
+.ed-scan-link-row { display: flex; gap: 8px; flex: 0 0 100%; min-width: 0; box-sizing: border-box; }
 .ed-scan-link-row input {
   flex: 1;
   min-width: 0;
@@ -1630,7 +1630,9 @@ img.detail-photo { cursor: zoom-in; }
   color: var(--text);
 }
 .ed-scan-link-row button {
-  padding: 11px 18px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 11px 14px;
   border: none;
   border-radius: var(--r-sm);
   background: var(--accent);
@@ -3487,4 +3489,13 @@ a.ed-modal-ok { padding: 10px 18px; border-radius: var(--r-sm); font-size: calc(
   font-size: calc(14px * var(--fs, 1));
   font-weight: 600;
   cursor: pointer;
+}
+
+/* KI-Kasten: Hinweis für Instagram */
+.ai-scan-hint {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--fs, 1));
+  line-height: 1.45;
+  text-align: center;
 }

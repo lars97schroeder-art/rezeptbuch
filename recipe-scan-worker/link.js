@@ -1,7 +1,13 @@
-// Rezept von einer Webseite holen, ohne Kosten:
+// Rezept von einer Webseite holen, möglichst ohne Kosten:
 //  1. Viele Seiten liefern das Rezept maschinenlesbar mit (JSON-LD) → direkt
 //     übernehmen, ganz ohne KI
 //  2. Sonst liest die Gratis-KI von Cloudflare den Seitentext (Tageskontingent)
+//  3. Klappt das nicht (Kontingent leer, Fehler, nichts gefunden), liest
+//     Claude Haiku denselben Text (ca. 0,1 Cent)
+// Instagram: das Video selbst lässt sich nicht lesen, aber die Beschreibung
+// (dort steht das Rezept oft). Sie kommt aus der öffentlichen Einbett-Ansicht.
+
+import { askClaude, ClaudeError } from './claude.js';
 
 const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const MAX_PAGE_CHARS = 2_000_000;
@@ -9,17 +15,45 @@ const MAX_TEXT_CHARS = 14000; // hält den Verbrauch pro Rezept klein
 
 export class LinkError extends Error {}
 
+const LINK_PROMPT = 'Du überträgst Rezepte aus Webseiten-Text. Antworte auf Deutsch. Übernimm nur, was im Text steht, und erfinde nichts. '
+  + 'ingredients: eine Zutat pro Eintrag mit Menge. steps: ein Zubereitungsschritt pro Eintrag. '
+  + 'time: gesamte Dauer in Minuten, z. B. "90 Min". Fehlen Zeit oder Portionen, lasse sie leer. Steht kein Rezept im Text, gib leere Listen zurück. emoji: ein passendes Emoji.';
+
 export async function readRecipeFromLink(url, env, schema) {
-  const html = await loadPage(url);
-  const structured = fromStructuredData(html);
-  if (structured) return structured;
-  return fromAI(pageText(html), env, schema);
+  const target = parseLink(url);
+  const insta = instagramCode(target);
+  let text;
+  if (insta) {
+    text = await instagramText(insta);
+  } else {
+    const html = await loadPage(target);
+    const structured = fromStructuredData(html);
+    if (structured) return structured;
+    text = pageText(html);
+  }
+  if (text.length < 80) {
+    throw new LinkError(insta
+      ? 'Bei diesem Instagram-Beitrag ist keine Beschreibung lesbar. Mach am besten einen Screenshot vom Rezept'
+      : 'Auf der Seite ist kein Text lesbar. Nimm ein Foto oder einen Screenshot');
+  }
+
+  // Erst gratis, dann Claude als Ersatz
+  try {
+    return await fromFreeAI(text, env, schema);
+  } catch (err) {
+    console.warn('Gratis-KI ohne Ergebnis, Claude übernimmt:', err?.message);
+  }
+  return fromClaude(text, env, schema, insta);
 }
 
-async function loadPage(url) {
+function parseLink(url) {
   let target;
-  try { target = new URL(url); } catch { throw new LinkError('Das ist kein gültiger Link'); }
+  try { target = new URL(String(url).trim()); } catch { throw new LinkError('Das ist kein gültiger Link'); }
   if (!['http:', 'https:'].includes(target.protocol)) throw new LinkError('Das ist kein gültiger Link');
+  return target;
+}
+
+async function loadPage(target) {
   let res;
   try {
     res = await fetch(target.href, {
@@ -110,6 +144,35 @@ export function fromStructuredData(html) {
   return null;
 }
 
+/* ---------- Instagram ---------- */
+
+// Kurzcode aus instagram.com/p/…, /reel/…, /reels/…, /tv/…
+export function instagramCode(target) {
+  if (!/(^|\.)instagram\.com$/i.test(target.hostname)) return null;
+  return target.pathname.match(/^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([\w-]{5,})/)?.[1] || null;
+}
+
+const metaContent = (html, name) => html.match(new RegExp(
+  `<meta[^>]+(?:property|name)=["']${name}["'][^>]*content=["']([^"']*)["']`, 'i'))?.[1]
+  || html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${name}["']`, 'i'))?.[1] || '';
+
+// Die Einbett-Ansicht ist für Webseiten gedacht und braucht keinen Login.
+// Dazu die Kurzbeschreibung der normalen Seite, falls sie mitgeliefert wird.
+async function instagramText(code) {
+  const parts = [];
+  try {
+    const embed = await loadPage(new URL(`https://www.instagram.com/p/${code}/embed/captioned/`));
+    parts.push(pageText(embed));
+  } catch (err) { console.warn('Instagram-Einbettung nicht lesbar:', err?.message); }
+  try {
+    const page = await loadPage(new URL(`https://www.instagram.com/p/${code}/`));
+    parts.push(clean(metaContent(page, 'og:description')), clean(metaContent(page, 'og:title')));
+  } catch (err) { console.warn('Instagram-Seite nicht lesbar:', err?.message); }
+  const text = parts.filter(Boolean).join('\n').slice(0, MAX_TEXT_CHARS);
+  if (!text) throw new LinkError('Instagram lässt den Beitrag gerade nicht abrufen. Mach am besten einen Screenshot vom Rezept');
+  return text;
+}
+
 /* ---------- 2. Gratis-KI ---------- */
 
 export function pageText(html) {
@@ -123,31 +186,39 @@ export function pageText(html) {
     .join('\n').slice(0, MAX_TEXT_CHARS);
 }
 
-async function fromAI(text, env, schema) {
-  if (text.length < 80) throw new LinkError('Auf der Seite ist kein Text lesbar. Nimm ein Foto oder einen Screenshot');
+const hasRecipe = r => r && (r.ingredients?.length || r.steps?.length);
+
+async function fromFreeAI(text, env, schema) {
   if (!env.AI) throw new LinkError('Die Gratis-KI ist im Dienst noch nicht eingerichtet');
-  let result;
-  try {
-    result = await env.AI.run(AI_MODEL, {
-      messages: [
-        { role: 'system', content: 'Du überträgst Rezepte aus Webseiten-Text. Antworte auf Deutsch. Übernimm nur, was im Text steht, und erfinde nichts. '
-          + 'ingredients: eine Zutat pro Eintrag mit Menge. steps: ein Zubereitungsschritt pro Eintrag. '
-          + 'time: gesamte Dauer in Minuten, z. B. "90 Min". Fehlen Zeit oder Portionen, lasse sie leer. Steht kein Rezept im Text, gib leere Listen zurück. emoji: ein passendes Emoji.' },
-        { role: 'user', content: text },
-      ],
-      response_format: { type: 'json_schema', json_schema: schema },
-      max_tokens: 2048,
-      temperature: 0.1,
-    });
-  } catch (e) {
-    const limit = /neuron|limit|quota|4006/i.test(String(e?.message));
-    throw new LinkError(limit ? 'Das kostenlose Tageskontingent ist aufgebraucht. Morgen geht es wieder'
-      : 'Die Gratis-KI konnte die Seite nicht auslesen. Nochmal versuchen oder ein Foto nehmen');
-  }
+  const result = await env.AI.run(AI_MODEL, {
+    messages: [
+      { role: 'system', content: LINK_PROMPT },
+      { role: 'user', content: text },
+    ],
+    response_format: { type: 'json_schema', json_schema: schema },
+    max_tokens: 2048,
+    temperature: 0.1,
+  });
   let recipe = result?.response;
   if (typeof recipe === 'string') { try { recipe = JSON.parse(recipe); } catch { recipe = null; } }
-  if (!recipe || !(recipe.ingredients?.length || recipe.steps?.length)) {
-    throw new LinkError('Auf der Seite wurde kein Rezept gefunden');
+  if (!hasRecipe(recipe)) throw new LinkError('Die Gratis-KI hat kein Rezept gefunden');
+  return recipe;
+}
+
+/* ---------- 3. Claude als Ersatz ---------- */
+
+async function fromClaude(text, env, schema, insta) {
+  let recipe;
+  try {
+    recipe = await askClaude(env, [{ type: 'text', text: `${LINK_PROMPT}\n\nText der Seite:\n${text}` }], schema);
+  } catch (err) {
+    if (err instanceof ClaudeError) throw new LinkError(err.message);
+    throw err;
+  }
+  if (!hasRecipe(recipe)) {
+    throw new LinkError(insta
+      ? 'In der Beschreibung steht kein Rezept. Steht es nur im Video, mach am besten Screenshots davon'
+      : 'Auf der Seite wurde kein Rezept gefunden');
   }
   return recipe;
 }

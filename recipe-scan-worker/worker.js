@@ -2,12 +2,13 @@
 
 // Cloudflare Worker: nimmt Rezeptfotos ODER einen Rezept-Link entgegen und
 // gibt Titel/Zutaten/Zubereitung als JSON zurück.
-//  - Links: kostenlos (siehe link.js)
-//  - Fotos: Claude Haiku (kostet etwas). Der Anthropic-API-Key liegt als
-//    Secret (wrangler secret put ANTHROPIC_API_KEY) und wird dem Browser nie
-//    sichtbar.
+//  - Links: meist kostenlos, Claude nur als Ersatz (siehe link.js)
+//  - Fotos: Claude Haiku (ca. 0,1 Cent pro Rezept, siehe claude.js). Der
+//    Anthropic-API-Key liegt als Secret (wrangler secret put ANTHROPIC_API_KEY)
+//    und wird dem Browser nie sichtbar.
 
 import { readRecipeFromLink, LinkError } from './link.js';
+import { askClaude, ClaudeError } from './claude.js';
 import { handleWish } from './wishes.js';
 
 // Zugang: Nur wer in den Speicher einer Bibliothek schreiben darf, darf die KI
@@ -20,10 +21,32 @@ const DEFAULT_REPOS = [
 ];
 
 // Echte Prüfung auf Schreibrecht: einen losen Datenblock anlegen, der in keiner
-// Datei auftaucht (lesen darf bei öffentlichen Speichern jeder)
+// Datei auftaucht (lesen darf bei öffentlichen Speichern jeder; GitHub räumt
+// solche losen Blöcke selbst wieder weg). Nur Schreibrechte des Tokens selbst
+// zählen, darum diese Probe statt einer reinen Abfrage. Ein bestandener Test
+// gilt eine Stunde, solange dieser Worker läuft: weniger Wartezeit beim Scannen.
+const ACCESS_TTL_MS = 60 * 60 * 1000;
+const accessOk = new Map(); // Hash von Token+Speicher → gültig bis
+
+async function accessKey(token, repos) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token + '|' + repos.join(',')));
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 async function hasAccess(token, wanted) {
   if (typeof token !== 'string' || !/^[\w]{20,255}$/.test(token)) return false;
   const repos = typeof wanted === 'string' && LIBRARY_REPO.test(wanted) ? [wanted] : DEFAULT_REPOS;
+  const key = await accessKey(token, repos);
+  if ((accessOk.get(key) || 0) > Date.now()) return true;
+  if (await probeAccess(token, repos)) {
+    if (accessOk.size > 500) accessOk.clear();
+    accessOk.set(key, Date.now() + ACCESS_TTL_MS);
+    return true;
+  }
+  return false;
+}
+
+async function probeAccess(token, repos) {
   for (const repo of repos) {
     const res = await fetch(`https://api.github.com/repos/${repo}/git/blobs`, {
       method: 'POST',
@@ -38,12 +61,6 @@ async function hasAccess(token, wanted) {
   }
   return false;
 }
-
-// Haiku ist das günstigste Modell und reicht zum Abschreiben von Rezepten.
-// Es denkt vor der Antwort kurz nach ("effort: low"); dafür braucht
-// max_tokens Reserve, sonst bricht die Antwort ab.
-const MODEL = 'claude-haiku-5-5';
-const MAX_TOKENS = 8000;
 
 const ALLOWED_ORIGINS = [
   'https://lars97schroeder-art.github.io',
@@ -126,66 +143,27 @@ export default {
       }
     }
 
-    const anthropicBody = {
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
-      messages: [{
-        role: 'user',
-        content: [
-          ...imageList.map(img => ({
-            type: 'image',
-            source: { type: 'base64', media_type: img.mediaType || 'image/jpeg', data: img.data },
-          })),
-          {
-            type: 'text',
-            text: (imageList.length > 1
-              ? `Das sind ${imageList.length} Fotos EINES zusammenhängenden Rezepts (z.B. mehrere Seiten ` +
-                'oder Ausschnitte). Kombiniere den Inhalt aller Fotos zu einem Rezept und gib '
-              : 'Lies dieses abfotografierte Rezept aus und gib ') +
-              'Titel, Zutaten (eine pro Zeile, mit Menge falls angegeben), Zubereitungsschritte ' +
-              '(ein Schritt pro Zeile), Portionen und Zubereitungszeit (falls erkennbar, sonst leer ' +
-              'lassen) auf Deutsch zurück. Wähle außerdem ein passendes einzelnes Emoji für das Gericht.',
-          },
-        ],
-      }],
-    };
-
-    const anthropicRes = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(anthropicBody),
-    });
-
-    if (!anthropicRes.ok) {
-      const errText = await anthropicRes.text();
-      return new Response(JSON.stringify({ error: 'Anthropic-Fehler: ' + errText }),
-        { status: 502, headers: { ...headers, 'Content-Type': 'application/json' } });
+    const prompt = (imageList.length > 1
+      ? `Das sind ${imageList.length} Fotos EINES zusammenhängenden Rezepts (z.B. mehrere Seiten ` +
+        'oder Ausschnitte). Kombiniere den Inhalt aller Fotos zu einem Rezept und gib '
+      : 'Lies dieses abfotografierte Rezept aus und gib ') +
+      'Titel, Zutaten (eine pro Zeile, mit Menge falls angegeben), Zubereitungsschritte ' +
+      '(ein Schritt pro Zeile), Portionen und Zubereitungszeit (falls erkennbar, sonst leer ' +
+      'lassen) auf Deutsch zurück. Wähle außerdem ein passendes einzelnes Emoji für das Gericht.';
+    const json = { ...headers, 'Content-Type': 'application/json' };
+    try {
+      const recipe = await askClaude(env, [
+        ...imageList.map(img => ({
+          type: 'image',
+          source: { type: 'base64', media_type: img.mediaType || 'image/jpeg', data: img.data },
+        })),
+        { type: 'text', text: prompt },
+      ], SCHEMA);
+      return new Response(JSON.stringify(recipe), { headers: json });
+    } catch (err) {
+      if (!(err instanceof ClaudeError)) console.error(err);
+      const message = err instanceof ClaudeError ? err.message : 'Rezept konnte nicht ausgelesen werden';
+      return new Response(JSON.stringify({ error: message }), { status: 422, headers: json });
     }
-
-    const result = await anthropicRes.json();
-    if (result.stop_reason === 'refusal') {
-      return new Response(JSON.stringify({ error: 'Anfrage wurde abgelehnt' }),
-        { status: 422, headers: { ...headers, 'Content-Type': 'application/json' } });
-    }
-
-    if (result.stop_reason === 'max_tokens') {
-      return new Response(JSON.stringify({ error: 'Das Rezept war zu lang, um es vollständig auszulesen' }),
-        { status: 422, headers: { ...headers, 'Content-Type': 'application/json' } });
-    }
-
-    const textBlocks = result.content.filter(b => b.type === 'text');
-    const textBlock = textBlocks[textBlocks.length - 1];
-    if (!textBlock) {
-      return new Response(JSON.stringify({ error: 'Rezept konnte nicht ausgelesen werden' }),
-        { status: 422, headers: { ...headers, 'Content-Type': 'application/json' } });
-    }
-    return new Response(textBlock.text, {
-      headers: { ...headers, 'Content-Type': 'application/json' },
-    });
   },
 };

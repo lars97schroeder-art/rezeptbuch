@@ -408,9 +408,10 @@ function openEditor(id) {
       </div>
       <input type="file" id="ed-scan-input" accept="image/*" multiple hidden>
       <div class="ed-scan-link-row" hidden>
-        <input type="url" id="ed-scan-link-input" placeholder="Link zum Rezept einfügen" autocomplete="off" autocapitalize="off">
+        <input type="url" id="ed-scan-link-input" placeholder="Link: Webseite oder Instagram" autocomplete="off" autocapitalize="off">
         <button type="button" class="ed-scan-link-go">Los</button>
       </div>
+      <div class="ai-scan-hint">Instagram: im Beitrag auf Teilen → Link kopieren, dann hier auf „Link“. Steht das Rezept nur im Video, nimm Screenshots über „Foto“.</div>
       <div class="ai-scan-progress" id="ai-scan-progress" hidden><div class="ai-scan-progress-bar"></div></div>
       <div class="ai-scan-error" id="ai-scan-error" role="alert" hidden></div>
     </div>
@@ -499,15 +500,27 @@ function openEditor(id) {
   if (scanLinkBtn) {
     const linkRow = el.querySelector('.ed-scan-link-row');
     const linkInput = el.querySelector('#ed-scan-link-input');
-    scanLinkBtn.onclick = () => {
-      linkRow.hidden = false;
-      linkInput.focus();
-    };
-    el.querySelector('.ed-scan-link-go').onclick = async () => {
+    const go = async () => {
       const url = linkInput.value.trim();
       if (!url) return toast('Bitte einen Link einfügen');
       await scanRecipeUrl(url);
     };
+    const isLink = text => /^https?:\/\/\S+$/i.test(String(text || '').trim());
+    scanLinkBtn.onclick = async () => {
+      linkRow.hidden = false;
+      linkInput.focus();
+      // Kopierten Link gleich übernehmen (das iPhone fragt einmal "Einfügen")
+      try {
+        const copied = (await navigator.clipboard?.readText?.())?.trim();
+        if (isLink(copied) && !linkInput.value) {
+          linkInput.value = copied;
+          go();
+        }
+      } catch (e) { /* abgelehnt oder nicht erlaubt: dann eben von Hand einfügen */ }
+    };
+    // Eingefügter Link startet sofort
+    linkInput.addEventListener('paste', () => setTimeout(() => { if (isLink(linkInput.value)) go(); }, 0));
+    el.querySelector('.ed-scan-link-go').onclick = go;
   }
 
   wirePhotoButtons($('#ed-photo-add'), async files => {
