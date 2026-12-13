@@ -3282,3 +3282,32 @@ a.ed-modal-ok { padding: 10px 18px; border-radius: var(--r-sm); font-size: calc(
 @media (prefers-reduced-motion: reduce) {
   .ed-save.saving, .ed-save.saved, .ed-save.save-failed { animation: none; }
 }
+
+/* Suche: gesuchtes Rezept gleich anlegen */
+.empty-friendly .empty-add-main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.empty-friendly .empty-add-main + .empty-add { border-color: var(--border); color: var(--muted); margin-top: 10px; }
+.search-create-row {
+  grid-column: 1 / -1;
+  margin: 18px 0 4px;
+  padding: 16px;
+  border: 1.5px dashed var(--border);
+  border-radius: var(--r-md);
+  text-align: center;
+  color: var(--muted);
+  font-size: calc(14px * var(--fs, 1));
+}
+.search-create-soft {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.search-create-soft:active { transform: scale(0.98); }

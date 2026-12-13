@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-12-13T16:30:00+01:00';
+const APP_BUILD_TIME = '2026-12-13T17:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -695,30 +695,50 @@ function showMoreHits(grid, found) {
   const heading = text => grid.insertAdjacentHTML('beforeend', `<h2 class="grid-heading">${text}</h2>`);
   const add = list => list.slice(0, 40).forEach(r => grid.appendChild(recipeCard({ recipe: r }, true)));
   const others = data.recipes.filter(r => !shown.has(r.id) && matchesQuery(r, q));
+  let similar = [];
   if (others.length) {
     heading(found ? 'Weitere Treffer' : 'Gefunden in anderen Bereichen');
     add(others);
+  } else if (!found) {
+    similar = data.recipes.filter(r => roughlyMatches(r, q))
+      .sort((a, b) => (recipeMode(b) === mode) - (recipeMode(a) === mode));
+    if (similar.length) {
+      heading('Meintest du vielleicht?');
+      add(similar);
+    }
   }
-  if (found || others.length) return;
-  const similar = data.recipes.filter(r => roughlyMatches(r, q))
-    .sort((a, b) => (recipeMode(b) === mode) - (recipeMode(a) === mode));
-  if (similar.length) {
-    heading('Meintest du vielleicht?');
-    add(similar);
-    return;
+  offerNewRecipe(grid, q, { nothing: !found && !others.length && !similar.length, exact: found || others.length });
+}
+
+// Am Ende jeder Suche: das Gesuchte gleich als neues Rezept anlegen.
+// Groß, wenn gar nichts passt; dezent, wenn es schon Treffer gibt.
+function offerNewRecipe(grid, q, { nothing, exact }) {
+  const title = q.charAt(0).toUpperCase() + q.slice(1);
+  const canEdit = isEditModeEnabled();
+  const couldEdit = !canEdit && typeof ghToken === 'function' && ghToken() && localStorage.getItem(OFFLINE_MODE_KEY) !== 'true';
+  if (nothing) {
+    grid.insertAdjacentHTML('beforeend', emptyStateHTML({
+      emoji: canEdit ? '📝' : '🔍',
+      text: `„${esc(q)}“ gibt es noch nicht.`,
+      hint: canEdit ? 'Leg es doch gleich an! Du kannst auch einen Link oder ein Foto vom Rezept einfügen.'
+        : couldEdit ? 'Zum Anlegen erst den Bearbeitungsmodus einschalten.'
+        : 'Vielleicht mit einer Zutat suchen, zum Beispiel „Nudeln“ oder „Hack“?',
+      button: (canEdit ? `<button type="button" class="empty-add empty-add-main search-create">+ „${esc(title)}“ anlegen</button>` : '')
+        + (couldEdit ? '<button type="button" class="empty-add empty-add-main search-enable-edit">Bearbeiten einschalten</button>' : '')
+        + '<button type="button" class="empty-add empty-clear">Suche löschen</button>',
+    }));
+  } else if (canEdit) {
+    grid.insertAdjacentHTML('beforeend', `<div class="search-create-row">
+      <span>${exact ? 'Nicht das Richtige dabei?' : 'Nichts Passendes?'}</span>
+      <button type="button" class="search-create search-create-soft">+ „${esc(title)}“ als neues Rezept anlegen</button>
+    </div>`);
   }
-  grid.insertAdjacentHTML('beforeend', emptyStateHTML({
-    emoji: '🔍',
-    text: `Zu „${esc(q)}“ gibt es noch nichts.`,
-    hint: 'Vielleicht mit einer Zutat suchen, zum Beispiel „Nudeln“ oder „Hack“?',
-    button: (isEditModeEnabled() ? `<button type="button" class="empty-add">„${esc(q)}“ als neues Rezept anlegen</button>` : '')
-      + '<button type="button" class="empty-add empty-clear">Suche löschen</button>',
-  }));
   grid.querySelector('.empty-clear')?.addEventListener('click', () => $('#search-clear').click());
-  grid.querySelector('.empty-add:not(.empty-clear)')?.addEventListener('click', () => {
+  grid.querySelector('.search-enable-edit')?.addEventListener('click', () => openSettings('bibliotheken'));
+  grid.querySelector('.search-create')?.addEventListener('click', () => {
     openEditor();
-    const title = $('#ed-title');
-    if (title) title.value = q.charAt(0).toUpperCase() + q.slice(1);
+    const input = $('#ed-title');
+    if (input) input.value = title;
   });
 }
 
