@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-12-13T17:00:00+01:00';
+const APP_BUILD_TIME = '2026-12-13T18:30:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -1414,7 +1414,21 @@ history.replaceState(null, '');
 
 /* ---------- Rezept-Tinder 🔥 ---------- */
 
-let tinder = null; // { deck: [Rezepte], likes: [Rezepte] }
+let tinder = null; // { deck, likes, players, player, cards, votes, total }
+// Food Match zu mehreren: jede Person wischt denselben Stapel, am Ende zählt,
+// was allen gefällt. Standard ist eine Person; die Auswahl gilt bis zum Neustart.
+let tinderPlayers = 1;
+const TINDER_MAX_PLAYERS = 4;
+const TINDER_MULTI_CARDS = 12; // Kartenzahl pro Person, wenn mehrere spielen
+
+function shuffled(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 function openTinder() {
   rememberScroll();
@@ -2597,13 +2611,25 @@ function renderTinder() {
   // Kategorien, die der Nutzer in den Einstellungen für Tinder ausgeschlossen hat
   // (z.B. Saucen/Beilagen, die nicht als eigenständiges Hauptgericht getindert werden sollen)
   const excluded = tinderExcludedCategories();
-  const pool = filtered().filter(r => !recipeCategories(r).some(c => excluded.includes(c)));
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  tinder = { deck: pool, likes: [] };
+  const pool = shuffled(filtered().filter(r => !recipeCategories(r).some(c => excluded.includes(c))));
+  const players = tinderPlayers;
+  const cards = players > 1 ? pool.slice(0, TINDER_MULTI_CARDS) : pool;
+  tinder = { deck: [...cards], likes: [], players, player: 1, cards, votes: new Map(), total: cards.length };
   renderTinderCard();
+}
+
+// Wer gerade dran ist: Person 1 ist, wer angemeldet ist; danach ohne Namen, nur die Runde
+function tinderPlayerLabel(n) {
+  return n === 1 && userName() ? userName() : `Runde ${n}`;
+}
+
+// Auswahl "Wie viele spielen mit?" — nur vor der ersten Karte
+function tinderPlayersHTML() {
+  const buttons = Array.from({ length: TINDER_MAX_PLAYERS }, (_, i) => i + 1).map(n =>
+    `<button type="button" class="tp-btn${n === tinder.players ? ' active' : ''}" data-n="${n}" aria-pressed="${n === tinder.players}">${n}</button>`).join('');
+  return `<div class="tinder-players" role="group" aria-label="Wie viele spielen mit?">
+    <span class="tp-label">Spieler</span>${buttons}
+  </div>`;
 }
 
 function tinderCardHTML(r, cls) {
@@ -2644,26 +2670,41 @@ function tinderCardHTML(r, cls) {
   }
 
 function renderTinderCard() {
-  if (tinder.likes.length >= 3 || !tinder.deck.length) {
+  const multi = tinder.players > 1;
+  if (multi && !tinder.deck.length) return nextTinderPlayer();
+  if (!multi && (tinder.likes.length >= 3 || !tinder.deck.length)) {
     return showTinderResult(tinder.likes.map(r => r.id));
   }
   const [top, next] = tinder.deck;
   const el = $('#detail');
+  const fresh = tinder.player === 1 && tinder.deck.length === tinder.total;
+  const status = multi
+    ? `${esc(tinderPlayerLabel(tinder.player))} · Karte ${tinder.total - tinder.deck.length + 1} von ${tinder.total}`
+    : `${tinder.likes.length} von 3 gewählt · noch ${tinder.deck.length} Karten`;
   el.innerHTML = `
     <button class="detail-close tinder-close" aria-label="Zurück">←</button>
-    <div class="tinder">
-      <div class="tinder-status">${tinder.likes.length} von 3 gewählt · noch ${tinder.deck.length} Karten</div>
+    <div class="tinder${multi ? ' tinder-multi' : ''}">
+      ${fresh ? tinderPlayersHTML() : ''}
+      <div class="tinder-status">${status}</div>
       <div class="tinder-stack">
         ${next ? tinderNextPreviewHTML() : tinderPlaceholderHTML()}
         ${tinderCardHTML(top, 'top')}
       </div>
       <div class="tinder-buttons">
         <button class="t-nope" aria-label="Nö">${ICON.cross}</button>
-        <button class="t-superlike" aria-label="Superlike">${ICON.star}</button>
+        ${multi ? '' : `<button class="t-superlike" aria-label="Superlike">${ICON.star}</button>`}
         <button class="t-like" aria-label="Will ich">${ICON.heart}</button>
       </div>
-      <div class="tinder-hint">Wischen oder tippen: links = nö, Mitte = Superlike, rechts = will ich</div>
+      <div class="tinder-hint">${multi
+        ? 'Wischen oder tippen: links = nö, rechts = will ich. Am Ende zählt, was allen schmeckt.'
+        : 'Wischen oder tippen: links = nö, Mitte = Superlike, rechts = will ich'}</div>
     </div>`;
+  for (const b of el.querySelectorAll('.tp-btn')) {
+    b.onclick = () => {
+      tinderPlayers = Number(b.dataset.n);
+      renderTinder();
+    };
+  }
 
   el.querySelector('.detail-close').onclick = () => closeOverlay();
   const card = el.querySelector('.t-card.top');
@@ -2676,15 +2717,73 @@ function renderTinderCard() {
   attachSwipe(card, dir => swipeTinder(dir));
   el.querySelector('.t-nope').onclick = () => flyOut(card, -1);
   el.querySelector('.t-like').onclick = () => flyOut(card, 1);
-  el.querySelector('.t-superlike').onclick = () => superlike(top);
+  const superBtn = el.querySelector('.t-superlike');
+  if (superBtn) superBtn.onclick = () => superlike(top);
   el.hidden = false;
   document.body.style.overflow = 'hidden';
 }
 
 function swipeTinder(dir) {
   const r = tinder.deck.shift();
-  if (dir > 0) tinder.likes.push(r);
+  if (dir > 0) {
+    tinder.likes.push(r);
+    tinder.votes.set(r.id, (tinder.votes.get(r.id) || 0) + 1);
+  }
   renderTinderCard();
+}
+
+// Eine Person ist fertig: Handy weitergeben oder auswerten
+function nextTinderPlayer() {
+  if (tinder.player >= tinder.players) return finishMultiTinder();
+  tinder.player++;
+  tinder.likes = [];
+  tinder.deck = shuffled(tinder.cards); // andere Reihenfolge, damit niemand mitzählt
+  const el = $('#detail');
+  el.innerHTML = `
+    <button class="detail-close" aria-label="Zurück">←</button>
+    <div class="tinder-handoff">
+      <div class="handoff-emoji" aria-hidden="true">📱</div>
+      <h2>Gib das Handy weiter</h2>
+      <p>Die Wahl von eben bleibt geheim. 🤫</p>
+      <div class="handoff-dots" aria-label="Runde ${tinder.player} von ${tinder.players}">
+        ${Array.from({ length: tinder.players }, (_, i) => `<span class="${i < tinder.player ? 'done' : ''}"></span>`).join('')}
+      </div>
+      <button type="button" class="handoff-go">Ich bin dran</button>
+    </div>`;
+  el.querySelector('.detail-close').onclick = () => closeOverlay();
+  el.querySelector('.handoff-go').onclick = () => renderTinderCard();
+  el.scrollTop = 0;
+}
+
+// Alle durch: was allen gefällt, ist ein Match. Sonst die Fast-Treffer zeigen.
+function finishMultiTinder() {
+  const { votes, players, cards } = tinder;
+  const all = cards.filter(r => votes.get(r.id) === players).map(r => r.id);
+  if (all.length) return showTinderResult(all);
+  const best = Math.max(0, ...votes.values());
+  if (!best) return showTinderResult([]);
+  const near = cards.filter(r => (votes.get(r.id) || 0) >= Math.max(1, best)).sort((a, b) => votes.get(b.id) - votes.get(a.id));
+  const el = $('#detail');
+  el.innerHTML = `
+    <button class="detail-close" aria-label="Zurück">←</button>
+    <div class="detail-body group-body tinder-nearmiss">
+      <h2>Kein gemeinsamer Treffer</h2>
+      <div class="detail-meta">Aber das hier kam am besten an:</div>
+      <div class="nearmiss-list">
+        ${near.map(r => `<button class="nearmiss-item" data-id="${esc(r.id)}">
+          ${imagesOf(r).length ? `<img src="${esc(assetURL(randomImage(r)))}" alt="">` : `<span class="nearmiss-emoji">${emojiFor(r)}</span>`}
+          <span class="nearmiss-title">${titleWithEmoji(r)}</span>
+          <span class="nearmiss-votes">${votes.get(r.id)} von ${players} 👍</span>
+        </button>`).join('')}
+      </div>
+      <button class="slot-spin nearmiss-spin">Darunter auslosen</button>
+      <button class="tinder-again">Nochmal mischen</button>
+    </div>`;
+  el.querySelector('.detail-close').onclick = () => closeOverlay();
+  for (const b of el.querySelectorAll('.nearmiss-item')) b.onclick = () => openRecipe(b.dataset.id);
+  el.querySelector('.nearmiss-spin').onclick = () => showTinderResult(near.map(r => r.id));
+  el.querySelector('.tinder-again').onclick = () => renderTinder();
+  el.scrollTop = 0;
 }
 
 function superlike(recipe) {
@@ -2879,10 +2978,12 @@ function renderTinderResult(ids) {
 
     el.querySelector('.detail-close').onclick = () => closeOverlay();
     el.querySelector('.detail-home').onclick = () => goHome();
+    if (typeof confetti === 'function') setTimeout(() => confetti({ count: 110 }), 200);
 
     // Nach 2.5 Sekunden: Match-Screen ausblenden, Slot-Machine einblenden
     setTimeout(() => {
       const matchScreen = el.querySelector('#match-screen');
+      if (!matchScreen) return; // inzwischen woanders hin gewechselt
       const body = el.querySelector('.detail-body');
       const machine = el.querySelector('#slot-container');
       const btn = el.querySelector('#slot-btn');

@@ -1,11 +1,10 @@
 # 📋 Backlog
 
-## Rezept-Tinder: Ausbauideen
+## Food Match: Ausbauideen
 
-Der Swipe-Modus (🔥) ist eingebaut. Für später:
+Zu mehreren an einem Handy ist eingebaut (1–4 Spieler, Handy weitergeben). Für später:
 
-- Match-Modus: beide swipen nacheinander (Handy weitergeben),
-  nur Rezepte, die beide nach rechts gewischt haben, kommen ins Finale
+- Zu zweit an zwei Handys, abgeglichen über GitHub
 
 ## Weitere Ideen
 

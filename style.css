@@ -3311,3 +3311,139 @@ a.ed-modal-ok { padding: 10px 18px; border-radius: var(--r-sm); font-size: calc(
   cursor: pointer;
 }
 .search-create-soft:active { transform: scale(0.98); }
+
+/* ---------- Food Match zu mehreren ---------- */
+
+.tinder-players {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 4px 4px 4px 14px;
+  border-radius: 999px;
+  background: var(--field);
+}
+.tp-label {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: calc(12px * var(--fs, 1));
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tp-btn {
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(16px * var(--fs, 1));
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, transform 0.12s ease;
+}
+.tp-btn:active { transform: scale(0.9); }
+.tp-btn.active { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
+
+/* Ohne Superlike nur zwei Knöpfe */
+.tinder-multi .tinder-buttons { justify-content: center; gap: 40px; }
+
+/* "Gib das Handy weiter" */
+.tinder-handoff {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 60px) 28px calc(env(safe-area-inset-bottom) + 40px);
+  text-align: center;
+}
+.handoff-emoji {
+  font-size: 84px;
+  line-height: 1;
+  animation: handoff-pass 1.6s ease-in-out infinite;
+}
+@keyframes handoff-pass {
+  0%, 100% { transform: translateX(-14px) rotate(-8deg); }
+  50% { transform: translateX(14px) rotate(8deg); }
+}
+.tinder-handoff h2 {
+  margin-top: 22px;
+  font-family: var(--font-display);
+  font-size: calc(30px * var(--fs, 1));
+  line-height: 1.15;
+}
+.tinder-handoff p {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: calc(16px * var(--fs, 1));
+  line-height: 1.5;
+}
+.handoff-dots { display: flex; gap: 8px; margin: 26px 0 30px; }
+.handoff-dots span { width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
+.handoff-dots span.done { background: var(--accent); }
+.handoff-go {
+  width: 100%;
+  max-width: 340px;
+  min-height: 56px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: calc(17px * var(--fs, 1));
+  font-weight: 700;
+  cursor: pointer;
+  animation: save-pulse 1.6s ease-in-out infinite;
+}
+
+/* Kein gemeinsamer Treffer */
+.tinder-nearmiss { padding-top: calc(env(safe-area-inset-top) + 70px); }
+.nearmiss-list { display: flex; flex-direction: column; gap: 10px; margin: 18px 0 22px; }
+.nearmiss-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 14px 8px 8px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.nearmiss-item:active { transform: scale(0.98); }
+.nearmiss-item img, .nearmiss-emoji {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-sm);
+  object-fit: cover;
+}
+.nearmiss-emoji { display: grid; place-items: center; background: var(--accent-soft); font-size: 28px; }
+.nearmiss-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: calc(17px * var(--fs, 1));
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.nearmiss-votes {
+  flex: none;
+  padding-left: 6px;
+  color: var(--accent);
+  font-size: calc(13px * var(--fs, 1));
+  font-weight: 700;
+  white-space: nowrap;
+}
+.nearmiss-spin { width: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .handoff-emoji, .handoff-go { animation: none; }
+}
