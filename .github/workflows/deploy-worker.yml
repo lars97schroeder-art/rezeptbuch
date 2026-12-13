@@ -1,0 +1,40 @@
+# Veröffentlicht den KI-Worker (recipe-scan-worker) automatisch bei Cloudflare,
+# sobald sich auf main etwas in diesem Ordner ändert.
+# Braucht zwei Repository-Secrets: CLOUDFLARE_API_TOKEN und CLOUDFLARE_ACCOUNT_ID.
+# Die Worker-Secrets (ANTHROPIC_API_KEY, WISH_ADMIN_KEY) bleiben dabei erhalten.
+name: KI-Worker veröffentlichen
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'recipe-scan-worker/**'
+      - '.github/workflows/deploy-worker.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax prüfen
+        working-directory: recipe-scan-worker
+        run: for f in *.js; do node --check "$f"; done
+
+      - name: Bei Cloudflare veröffentlichen
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: recipe-scan-worker
+          command: deploy
