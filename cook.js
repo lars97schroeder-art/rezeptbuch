@@ -29,7 +29,8 @@ applyTextSize();
 
 let cook = null; // { recipe, ingredients, steps, pages, page, checked, box }
 
-const cookIngredients = r => (r.ingredients || []).map(x => String(x).trim()).filter(Boolean);
+// Zutaten in der Menge, die in der Rezeptansicht gewählt wurde
+const cookIngredients = r => scaledIngredients(r).map(x => String(x).trim()).filter(Boolean);
 const cookSteps = r => (r.steps || []).map(x => String(x).trim()).filter(Boolean);
 const canCook = r => cookIngredients(r).length > 0 || cookSteps(r).length > 0;
 
@@ -193,7 +194,9 @@ function renderCook() {
     : nextPage.type === 'done' ? 'Fertig' : 'Weiter';
 
   if (page.type === 'ing') {
-    body.innerHTML = `<h2>${esc(cook.recipe.title)}</h2><div></div>
+    const factor = servingFactor(cook.recipe.id);
+    body.innerHTML = `<h2>${esc(cook.recipe.title)}</h2>
+      ${factor !== 1 ? `<p class="cook-note cook-factor">Mengen für ${esc(factorLabel(factor))} umgerechnet</p>` : ''}<div></div>
       ${cook.steps.length ? '' : '<p class="cook-note">Für dieses Rezept sind noch keine Zubereitungsschritte eingetragen.</p>'}`;
     renderCookIngredients(body.querySelector('div'));
   } else if (page.type === 'step') {
@@ -218,7 +221,13 @@ function renderCook() {
         <input type="file" class="cook-camera" accept="image/*" capture="environment" hidden>
         <div class="cook-photo-result" aria-live="polite"></div>` : ''}</div>`;
     if (mayEdit) wireCookPhoto(body, cook.recipe.id);
+    // Einmal Konfetti pro Ankunft auf der Fertig-Seite
+    if (!cook.celebrated) {
+      cook.celebrated = true;
+      setTimeout(() => confetti({ count: 120 }), 150);
+    }
   }
+  if (page.type !== 'done') cook.celebrated = false;
   body.scrollTop = 0;
   saveCookState();
 }

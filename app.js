@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-11-29T15:00:00+01:00';
+const APP_BUILD_TIME = '2026-12-13T16:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -482,14 +482,19 @@ function categories() {
   const inMode = data.recipes.filter(r => recipeMode(r) === mode);
   const cats = [...new Set(inMode.flatMap(r => recipeCategories(r)))];
   cats.sort((a, b) => String(a).localeCompare(String(b), 'de'));
-  return ['Alle', ...cats];
+  // Favoriten-Chip, sobald es im Bereich welche gibt (oder er gerade gewählt ist)
+  const favs = favoriteIds();
+  const showFav = activeCategory === FAV_CATEGORY || inMode.some(r => favs.has(r.id));
+  return ['Alle', ...(showFav ? [FAV_CATEGORY] : []), ...cats];
 }
 
 function filtered() {
   const q = query.trim().toLowerCase();
+  const favs = favoriteIds();
   return data.recipes.filter(r => {
     if (recipeMode(r) !== mode) return false;
-    if (activeCategory !== 'Alle' && !recipeCategories(r).includes(activeCategory)) return false;
+    if (activeCategory === FAV_CATEGORY) { if (!favs.has(r.id)) return false; }
+    else if (activeCategory !== 'Alle' && !recipeCategories(r).includes(activeCategory)) return false;
     return !q || matchesQuery(r, q);
   });
 }
@@ -605,6 +610,7 @@ function recipeCard(item, showMode = false) {
       (meta ? `<div class="meta">${esc(meta)}</div>` : '');
     card.appendChild(info);
     card.onclick = () => openRecipe(r.id);
+    if (isFavorite(r.id)) card.insertAdjacentHTML('beforeend', '<span class="card-fav" aria-label="Favorit">★</span>');
   }
   // Neu/Update-Hinweis: Umrandung + Ecken-Badge (für einen Tag)
   const badge = itemBadge(item);
@@ -636,12 +642,20 @@ function render() {
   const items = sortItems(groupedList());
 
   if (!data.recipes.length) {
-    grid.innerHTML = `<div class="empty">Noch keine Rezepte.<br>
-      ${isEditModeEnabled() ? 'Leg mit dem Plus los, auch viele auf einmal.' : 'Mit Internetverbindung werden sie geladen.'}
-      ${isEditModeEnabled() && activeLibrary().id !== 'main' ? '<button type="button" class="empty-add classics-open">Klassiker übernehmen</button>' : ''}</div>`;
+    grid.innerHTML = emptyStateHTML({
+      emoji: '📖',
+      text: 'Noch keine Rezepte.',
+      hint: isEditModeEnabled() ? 'Leg mit dem Plus los, auch viele auf einmal.' : 'Mit Internetverbindung werden sie geladen.',
+      button: isEditModeEnabled() && activeLibrary().id !== 'main' ? '<button type="button" class="empty-add classics-open">Klassiker übernehmen</button>' : '',
+    });
     grid.querySelector('.classics-open')?.addEventListener('click', () => openClassicsDialog());
   } else if (!items.length && !query.trim()) {
-    grid.innerHTML = `<div class="empty">Nichts gefunden.</div>`;
+    grid.innerHTML = activeCategory === FAV_CATEGORY
+      ? emptyStateHTML({ emoji: '⭐', text: 'Noch keine Favoriten hier.', hint: 'Tippe in einem Rezept oben auf den Stern, dann landet es hier.',
+          button: '<button type="button" class="empty-add empty-all">Alle Rezepte zeigen</button>' })
+      : (([emoji, text]) => emptyStateHTML({ emoji, text, hint: 'In dieser Auswahl gibt es noch nichts.',
+          button: '<button type="button" class="empty-add empty-all">Alle Rezepte zeigen</button>' }))(randomEmptyText());
+    grid.querySelector('.empty-all')?.addEventListener('click', () => { activeCategory = 'Alle'; render(); });
   }
 
   // Scroll-Label orientiert sich am linken Rezept der Zeile (alphabetische Sortierung)
@@ -693,9 +707,15 @@ function showMoreHits(grid, found) {
     add(similar);
     return;
   }
-  grid.insertAdjacentHTML('beforeend', `<div class="empty">Nichts gefunden.
-    ${isEditModeEnabled() ? `<button type="button" class="empty-add">„${esc(q)}“ als neues Rezept anlegen</button>` : ''}</div>`);
-  grid.querySelector('.empty-add')?.addEventListener('click', () => {
+  grid.insertAdjacentHTML('beforeend', emptyStateHTML({
+    emoji: '🔍',
+    text: `Zu „${esc(q)}“ gibt es noch nichts.`,
+    hint: 'Vielleicht mit einer Zutat suchen, zum Beispiel „Nudeln“ oder „Hack“?',
+    button: (isEditModeEnabled() ? `<button type="button" class="empty-add">„${esc(q)}“ als neues Rezept anlegen</button>` : '')
+      + '<button type="button" class="empty-add empty-clear">Suche löschen</button>',
+  }));
+  grid.querySelector('.empty-clear')?.addEventListener('click', () => $('#search-clear').click());
+  grid.querySelector('.empty-add:not(.empty-clear)')?.addEventListener('click', () => {
     openEditor();
     const title = $('#ed-title');
     if (title) title.value = q.charAt(0).toUpperCase() + q.slice(1);
@@ -975,6 +995,7 @@ function renderDetail(id, opts = {}) {
   el.innerHTML = `
     <button class="detail-close" aria-label="Zurück">←</button>
     <div class="detail-actions-right">
+      <button class="detail-fav" aria-label="Zu den Favoriten" aria-pressed="false"></button>
       <button class="detail-share" aria-label="Rezept teilen">📤</button>
       ${opts.random ? '<button class="detail-random" aria-label="Nochmal würfeln">🎲</button>' : ''}
       <button class="detail-home" aria-label="Startseite">🏠</button>
@@ -988,8 +1009,8 @@ function renderDetail(id, opts = {}) {
         ${isEditModeEnabled() ? '<button type="button" class="plan-add">In den Wochenplan</button>' : ''}
       </div>
       ${emptyRecipeHTML(r)}
-      ${(r.ingredients || []).length ? `<h3>Zutaten</h3>
-        ${ingredientsHTML(r.ingredients)}` : ''}
+      ${(r.ingredients || []).length ? `<div class="ingredients-head"><h3>Zutaten</h3>${servingsStepperHTML(r)}</div>
+        <div class="detail-ingredients">${ingredientsHTML(scaledIngredients(r))}</div>` : ''}
       ${(r.steps || []).length ? `<h3>Zubereitung</h3>
         <ol>${r.steps.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}
       ${r.notes ? `<div class="detail-notes">${esc(r.notes)}</div>` : ''}
@@ -1020,6 +1041,8 @@ function renderDetail(id, opts = {}) {
     };
   }
   wirePhotoDots(el);
+  wireFavoriteButton(el, id);
+  wireServingsStepper(el, r);
   el.querySelector('.cook-start')?.addEventListener('click', () => openCook(id));
   el.querySelector('.plan-add')?.addEventListener('click', () => openPlanDialog(id));
   wireEmptyRecipe(el, id);

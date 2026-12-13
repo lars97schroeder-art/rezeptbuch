@@ -648,7 +648,7 @@ async function saveFromEditor(existingId) {
     // z. B. "+ Neues Rezept" von der Übersicht: Editor-Eintrag wird zum Rezept
     else replaceView({ view: 'recipe', id: recipe.id });
     render();
-    toast('Gespeichert ✓');
+    celebrate({ emoji: emojiFor(recipe), kind: old ? 'gespeichert' : 'neu', title: recipe.title });
   } catch (e) {
     toast('Fehler: ' + e.message);
   } finally {

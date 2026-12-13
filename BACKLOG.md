@@ -9,5 +9,4 @@ Der Swipe-Modus (🔥) ist eingebaut. Für später:
 
 ## Weitere Ideen
 
-- Favoriten-Stern ⭐ pro Rezept
 - „Zuletzt gekocht"-Datum, damit Vergessenes wieder vorgeschlagen wird
