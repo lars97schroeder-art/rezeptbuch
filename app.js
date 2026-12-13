@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-12-13T18:30:00+01:00';
+const APP_BUILD_TIME = '2026-12-13T19:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -1440,6 +1440,8 @@ function openTinder() {
 let weekplanViewDate = new Date();
 let weekplanViewKey = null;
 let weekplanShowPast = false;
+let weekplanShowNext = false; // Rest der nächsten Woche ausgeklappt?
+const WEEKPLAN_MIN_UPCOMING = 4; // heute + 3 Tage sind immer zu sehen
 
 function openWeekplan() {
   weekplanViewDate = new Date(); // beim Öffnen immer zurück auf die laufende Woche
@@ -1503,9 +1505,40 @@ function saveWeekplanFor(key, days) {
   persistWeekplans(weeks);
 }
 
-// Bequemer Wrapper: speichert in die gerade angezeigte Woche
+// In der aktuellen Woche hängen unten die Tage der nächsten Woche an. Sie
+// stehen im selben Objekt unter "n-mo", "n-di" … und werden beim Speichern
+// wieder auf ihre eigene Woche verteilt.
+const DAY_KEYS = ['mo', 'di', 'mi', 'do', 'fr', 'sa', 'so'];
+const NEXT_PREFIX = 'n-';
+
+function combineWithNextWeek(curKey, cur, nextKey, next) {
+  const combined = { ...cur, off: [...(cur.off || []), ...(next.off || []).map(k => NEXT_PREFIX + k)] };
+  for (const k of DAY_KEYS) combined[NEXT_PREFIX + k] = next[k] || [];
+  Object.defineProperty(combined, '__curKey', { value: curKey });
+  Object.defineProperty(combined, '__nextKey', { value: nextKey });
+  return combined;
+}
+
+// Woche und Wochentag hinter einem Tages-Schlüssel ("n-mo" = Montag nächste Woche)
+function resolveWeekDay(plan, dayKey) {
+  if (plan.__nextKey && dayKey.startsWith(NEXT_PREFIX)) return { week: plan.__nextKey, day: dayKey.slice(NEXT_PREFIX.length) };
+  return { week: plan.__curKey || weekplanViewKey, day: dayKey };
+}
+
+// Bequemer Wrapper: speichert in die gerade angezeigte Woche (und ggf. die nächste)
 function saveWeekplan(days) {
-  saveWeekplanFor(weekplanViewKey, days);
+  if (!days.__nextKey) return saveWeekplanFor(weekplanViewKey, days);
+  const cur = emptyDays();
+  const next = emptyDays();
+  for (const k of DAY_KEYS) {
+    cur[k] = days[k] || [];
+    next[k] = days[NEXT_PREFIX + k] || [];
+  }
+  const off = days.off || [];
+  cur.off = off.filter(k => !k.startsWith(NEXT_PREFIX));
+  next.off = off.filter(k => k.startsWith(NEXT_PREFIX)).map(k => k.slice(NEXT_PREFIX.length));
+  saveWeekplanFor(days.__curKey, cur);
+  saveWeekplanFor(days.__nextKey, next);
 }
 
 /* Wochenplan-Sync über GitHub (data/weekplan.json):
@@ -2102,10 +2135,11 @@ function attachTagHandlers(selectedDiv, weekplan, backlogCtl) {
         saveWeekplan(weekplan);
         weekplanUploadDebounced();
         removeBtn.closest('.weekplan-tag').remove();
-        const week = weekplanViewKey; // auch nach Wochenwechsel in die richtige Woche
+        // auch nach Wochenwechsel in die richtige Woche (und den richtigen Tag)
+        const { week, day: realDay } = resolveWeekDay(weekplan, dayKey);
         toastUndo('Eintrag entfernt', () => {
           const plan = getWeekplanFor(week);
-          const list = plan[dayKey] || (plan[dayKey] = []);
+          const list = plan[realDay] || (plan[realDay] = []);
           list.splice(Math.min(idx, list.length), 0, entry);
           saveWeekplanFor(week, plan);
           weekplanUploadDebounced();
@@ -2327,11 +2361,15 @@ function mondayOf(d) {
 function renderWeekplan(skipSync = false) {
   const el = $('#detail');
   weekplanViewKey = weekKey(weekplanViewDate);
-  const weekplan = getWeekplanFor(weekplanViewKey);
   const istAktuelleWoche = weekplanViewKey === weekKey();
   // Vergangene Wochen sind nur zum Ansehen (Wochenschlüssel sind chronologisch vergleichbar)
   const readonly = weekplanViewKey < weekKey();
   const mon = mondayOf(weekplanViewDate);
+  // Aktuelle Woche: die nächste Woche hängt unten an, damit man immer ein paar Tage vorausplanen kann
+  const nextMon = new Date(mon); nextMon.setDate(mon.getDate() + 7);
+  const weekplan = istAktuelleWoche
+    ? combineWithNextWeek(weekplanViewKey, getWeekplanFor(weekplanViewKey), weekKey(nextMon), getWeekplanFor(weekKey(nextMon)))
+    : getWeekplanFor(weekplanViewKey);
   const son = new Date(mon); son.setDate(son.getDate() + 6);
   const fmt = d => d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
   const rangeText = `${fmt(mon)} – ${fmt(son)}`;
@@ -2349,14 +2387,23 @@ function renderWeekplan(skipSync = false) {
   let daysHTML = '';
   let pastHTML = ''; // vergangene Tage der laufenden Woche, eingeklappt
   let pastCount = 0;
-  for (let di = 0; di < days.length; di++) {
-    const day = days[di];
+  let nextShownHTML = ''; // nächste Woche: die ersten Tage immer sichtbar
+  let nextMoreHTML = '';  // … der Rest zum Ausklappen
+  // Mindestens heute + 3 weitere Tage sollen zu sehen sein
+  const daysLeftThisWeek = istAktuelleWoche ? 7 - ((today.getDay() + 6) % 7) : 7;
+  const nextAlwaysShown = Math.max(0, WEEKPLAN_MIN_UPCOMING - daysLeftThisWeek);
+  const allDays = [
+    ...days.map((d, i) => ({ ...d, i, next: false })),
+    ...(istAktuelleWoche ? days.map((d, i) => ({ ...d, i, next: true, key: NEXT_PREFIX + d.key })) : []),
+  ];
+  for (const day of allDays) {
+    const di = day.i;
     const entries = weekplan[day.key] || [];
     const isOff = (weekplan.off || []).includes(day.key);
     // Einzelner Tag schon vorbei (unabhängig davon, ob die ganze Woche
     // vergangen ist) — Rezepte bleiben sichtbar, aber Hinzufügen und der
     // Ausblenden-Knopf ergeben für einen bereits gelaufenen Tag keinen Sinn
-    const dayDate = new Date(mon); dayDate.setDate(mon.getDate() + di);
+    const dayDate = new Date(day.next ? nextMon : mon); dayDate.setDate(dayDate.getDate() + di);
     const isPastDay = dayDate < today;
     const isToday = istAktuelleWoche && dayDate.getTime() === today.getTime();
     const noEdit = readonly || isPastDay;
@@ -2387,7 +2434,7 @@ function renderWeekplan(skipSync = false) {
       <div class="weekplan-day${isOff ? ' day-off' : ''}${isPastDay ? ' past-day' : ''}${isToday ? ' is-today' : ''}" data-day="${day.key}">
         ${noEdit ? '' : `<button class="weekplan-day-toggle" data-day="${day.key}" aria-label="${isOff ? 'Tag wieder einblenden' : 'Tag ausblenden'}">${isOff ? '+' : '−'}</button>`}
         <div class="weekplan-day-inner">
-          <label class="weekplan-label">${day.label}${isToday ? '<span class="weekplan-today-mark">Heute</span>' : ''}</label>
+          <label class="weekplan-label">${day.label}${isToday ? '<span class="weekplan-today-mark">Heute</span>' : ''}${day.next ? `<span class="weekplan-date">${fmt(dayDate)}</span>` : ''}</label>
           <div class="weekplan-autocomplete" data-day="${day.key}">
             <div class="weekplan-selected">${tagsHTML}</div>
             ${(noEdit || isOff) ? '' : `
@@ -2399,9 +2446,19 @@ function renderWeekplan(skipSync = false) {
           </div>
         </div>
       </div>`;
-    if (istAktuelleWoche && isPastDay) { pastHTML += dayHTML; pastCount++; }
+    if (day.next) {
+      if (di < nextAlwaysShown) nextShownHTML += dayHTML; else nextMoreHTML += dayHTML;
+    } else if (istAktuelleWoche && isPastDay) { pastHTML += dayHTML; pastCount++; }
     else daysHTML += dayHTML;
   }
+  const nextMoreCount = 7 - nextAlwaysShown;
+  const nextWeekHTML = istAktuelleWoche ? `
+    <div class="weekplan-week-divider" role="separator"><span>Nächste Woche · KW ${isoKalenderwoche(nextMon)}</span></div>
+    ${nextShownHTML}
+    <div class="weekplan-next-more"${weekplanShowNext ? '' : ' hidden'}>${nextMoreHTML}</div>
+    <button type="button" class="weekplan-next-toggle" aria-expanded="${weekplanShowNext}">${weekplanShowNext
+      ? 'Weniger anzeigen'
+      : nextAlwaysShown ? `${nextMoreCount} weitere Tage anzeigen` : 'Nächste Woche anzeigen'}</button>` : '';
 
   el.innerHTML = `
     <button class="detail-close" aria-label="Zurück">←</button>
@@ -2422,6 +2479,7 @@ function renderWeekplan(skipSync = false) {
           ? 'Vergangene Tage ausblenden' : pastCount === 1 ? '1 vergangenen Tag anzeigen' : `${pastCount} vergangene Tage anzeigen`}</button>
         <div class="weekplan-past"${weekplanShowPast ? '' : ' hidden'}>${pastHTML}</div>` : ''}
         ${daysHTML}
+        ${nextWeekHTML}
       </div>
 
       <div class="backlog-divider"></div>
@@ -2451,6 +2509,12 @@ function renderWeekplan(skipSync = false) {
   el.querySelector('.weekplan-past-toggle')?.addEventListener('click', () => {
     weekplanShowPast = !weekplanShowPast;
     renderWeekplan(true);
+  });
+  el.querySelector('.weekplan-next-toggle')?.addEventListener('click', () => {
+    weekplanShowNext = !weekplanShowNext;
+    const scroller = el.scrollTop;
+    renderWeekplan(true);
+    el.scrollTop = scroller; // Liste bleibt, wo sie war
   });
 
   const backlogCtl = wireBacklogList(el, weekplan);
