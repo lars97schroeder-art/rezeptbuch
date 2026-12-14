@@ -411,7 +411,7 @@ function openEditor(id) {
         <input type="url" id="ed-scan-link-input" placeholder="Link: Webseite oder Instagram" autocomplete="off" autocapitalize="off">
         <button type="button" class="ed-scan-link-go">Los</button>
       </div>
-      <div class="ai-scan-hint">Instagram: im Beitrag auf Teilen → Link kopieren, dann hier auf „Link“. Steht das Rezept nur im Video, nimm Screenshots über „Foto“.</div>
+      <div class="ai-scan-hint">Instagram: im Beitrag auf Teilen → Link kopieren, dann hier auf „Link“. Steht das Rezept in den Kommentaren oder nur im Video, mach Screenshots und nimm „Foto“ – auch mehrere auf einmal.</div>
       <div class="ai-scan-progress" id="ai-scan-progress" hidden><div class="ai-scan-progress-bar"></div></div>
       <div class="ai-scan-error" id="ai-scan-error" role="alert" hidden></div>
     </div>
