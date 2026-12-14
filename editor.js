@@ -119,13 +119,15 @@ function resizePhoto(file) {
   });
 }
 
+const AI_SCAN_LABEL = '📖 Rezept einlesen lassen';
+
 // Ladebalken im KI-Bereich ein-/ausblenden und Buttons währenddessen sperren
 function setAiScanBusy(busy, label) {
   const box = $('.ai-scan-box');
   if (!box) return;
   $('#ai-scan-progress').hidden = !busy;
   if (busy) $('#ai-scan-error').hidden = true;
-  $('#ai-scan-label').textContent = busy ? label : 'Rezept per KI erfassen';
+  $('#ai-scan-label').textContent = busy ? label : AI_SCAN_LABEL;
   for (const b of box.querySelectorAll('button')) b.disabled = busy;
   const goBtn = $('.ed-scan-link-go');
   if (goBtn) goBtn.disabled = busy;
@@ -264,6 +266,8 @@ function edUndo(label, container, restore) {
 
 function renderEdPhotos() {
   $('#ed-photos').innerHTML = edPhotoListHTML();
+  const invite = $('#ed-photo-invite');
+  if (invite) invite.hidden = edKeep.length + edNeu.length > 0;
   for (const b of $('#ed-photos').querySelectorAll('.ed-x')) {
     b.onclick = () => {
       const keep = b.dataset.typ === 'keep';
@@ -401,23 +405,28 @@ function openEditor(id) {
     <h2>${r ? 'Rezept bearbeiten' : 'Neues Rezept'}</h2>
     ${r ? '' : `
     <div class="ai-scan-box">
-      <div class="ai-scan-label" id="ai-scan-label">Rezept per KI erfassen</div>
-      <div class="ai-scan-buttons">
-        <button type="button" class="ed-scan-btn">Foto</button>
-        <button type="button" class="ed-scan-link-btn">Link</button>
+      <div class="ai-scan-head">
+        <div class="ai-scan-label" id="ai-scan-label">${AI_SCAN_LABEL}</div>
+        <div class="ai-scan-sub">Link oder Foto vom Rezepttext – die KI füllt die Felder unten aus.</div>
       </div>
+      <div class="ai-scan-buttons">
+        <button type="button" class="ed-scan-link-btn">🔗 Link</button>
+        <button type="button" class="ed-scan-take">📷 Foto aufnehmen</button>
+        <button type="button" class="ed-scan-pick">🖼️ Foto hochladen</button>
+      </div>
+      <input type="file" id="ed-scan-camera" accept="image/*" capture="environment" hidden>
       <input type="file" id="ed-scan-input" accept="image/*" multiple hidden>
       <div class="ed-scan-link-row" hidden>
         <input type="url" id="ed-scan-link-input" placeholder="Link: Webseite oder Instagram" autocomplete="off" autocapitalize="off">
         <button type="button" class="ed-scan-link-go">Los</button>
       </div>
-      <div class="ai-scan-hint">Instagram: im Beitrag auf Teilen → Link kopieren, dann hier auf „Link“. Steht das Rezept in den Kommentaren oder nur im Video, mach Screenshots und nimm „Foto“ – auch mehrere auf einmal.</div>
+      <div class="ai-scan-hint">Instagram: im Beitrag auf Teilen → Link kopieren, dann hier auf „Link“. Steht das Rezept in den Kommentaren oder nur im Video, mach Screenshots und nimm „Foto hochladen“ – auch mehrere auf einmal.</div>
       <div class="ai-scan-progress" id="ai-scan-progress" hidden><div class="ai-scan-progress-bar"></div></div>
       <div class="ai-scan-error" id="ai-scan-error" role="alert" hidden></div>
     </div>
     <button type="button" class="ed-bulk-link">Mehrere auf einmal hinzufügen</button>`}
     <div class="ed-field"><label>Titel *</label>
-      <input id="ed-title" value="${r ? esc(r.title) : ''}"></div>
+      <input id="ed-title" placeholder="z. B. Omas Käsespätzle" value="${r ? esc(r.title) : ''}"></div>
     <div class="ed-row">
       <div class="ed-field"><label>Bereich</label>
         <select id="ed-bereich">
@@ -442,16 +451,17 @@ function openEditor(id) {
     </div>
     <div class="ed-field"><label>Zutaten (eine pro Zeile)</label>
       <div class="ed-hint">Zeile mit * beginnen für eine Zwischenüberschrift, z. B. „*Teig" oder „*Füllung"</div>
-      <textarea id="ed-ingredients" rows="6">${r ? esc((r.ingredients || []).join('\n')) : ''}</textarea></div>
+      <textarea id="ed-ingredients" rows="6" placeholder="Eine Zutat pro Zeile, z. B.&#10;200 g Mehl&#10;2 Eier">${r ? esc((r.ingredients || []).join('\n')) : ''}</textarea></div>
     <div class="ed-field"><label>Zubereitung (ein Schritt pro Zeile)</label>
-      <textarea id="ed-steps" rows="7">${r ? esc((r.steps || []).join('\n')) : ''}</textarea></div>
+      <textarea id="ed-steps" rows="7" placeholder="Ein Schritt pro Zeile – erzähl einfach, wie's geht 🙂">${r ? esc((r.steps || []).join('\n')) : ''}</textarea></div>
     <div class="ed-field"><label>Notizen</label>
-      <input id="ed-notes" value="${r ? esc(r.notes || '') : ''}"></div>
+      <input id="ed-notes" placeholder="Tipps, Varianten, Ideen …" value="${r ? esc(r.notes || '') : ''}"></div>
     ${activeLibrary().id === 'main' ? `<label class="ed-classic"><input type="checkbox" id="ed-classic" ${r && isClassic(r) ? 'checked' : ''}>
       <span>Klassiker<small>wird neuen Bibliotheken angeboten</small></span></label>` : ''}
     <div class="ed-field"><label>Dazu passt auch</label>
       <div id="ed-related-container" class="ed-related-container"></div></div>
-    <div class="ed-field"><label>Fotos</label>
+    <div class="ed-field"><label>📸 Foto vom Gericht</label>
+      <div class="ed-photo-invite" id="ed-photo-invite" hidden>Schon mal gekocht? Zeig, wie's aussah – lad doch ein Foto hoch! 😋</div>
       <div class="ed-photos" id="ed-photos"></div>
       <div id="ed-photo-add">${photoButtonsHTML(true)}</div></div>
     <div class="ed-buttons">
@@ -484,15 +494,19 @@ function openEditor(id) {
   renderEdPhotos();
   el.querySelector('.ed-close').onclick = leaveEditorPage;
 
-  const scanBtn = el.querySelector('.ed-scan-btn');
-  if (scanBtn) {
+  const scanPick = el.querySelector('.ed-scan-pick');
+  if (scanPick) {
     const scanInput = el.querySelector('#ed-scan-input');
-    scanBtn.onclick = () => scanInput.click();
-    scanInput.onchange = async e => {
-      const files = [...e.target.files];
-      e.target.value = '';
-      if (files.length) await scanRecipePhotos(files);
-    };
+    const scanCamera = el.querySelector('#ed-scan-camera');
+    scanPick.onclick = () => scanInput.click();
+    el.querySelector('.ed-scan-take').onclick = () => scanCamera.click();
+    for (const input of [scanInput, scanCamera]) {
+      input.onchange = async e => {
+        const files = [...e.target.files];
+        e.target.value = '';
+        if (files.length) await scanRecipePhotos(files);
+      };
+    }
   }
 
   el.querySelector('.ed-bulk-link')?.addEventListener('click', () => openBulkAdd());

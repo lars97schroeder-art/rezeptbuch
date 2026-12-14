@@ -3499,3 +3499,19 @@ a.ed-modal-ok { padding: 10px 18px; border-radius: var(--r-sm); font-size: calc(
   line-height: 1.45;
   text-align: center;
 }
+
+/* ---------- KI-Kasten: drei Knöpfe, Foto-vom-Gericht-Einladung ---------- */
+.ai-scan-head { flex: 1 1 100%; }
+.ai-scan-sub { margin-top: 2px; font-size: calc(13px * var(--fs, 1)); line-height: 1.4; color: var(--muted); }
+.ai-scan-box .ai-scan-buttons { flex: 1 1 100%; }
+.ai-scan-box .ai-scan-buttons button { flex: 1 1 0; min-width: 0; padding: 9px 6px; line-height: 1.25; }
+.ed-photo-invite {
+  margin: 4px 0 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  font-size: calc(14px * var(--fs, 1));
+  line-height: 1.45;
+  color: var(--muted);
+}
+.ed-body input::placeholder, .ed-body textarea::placeholder { color: var(--muted); opacity: 0.7; }
