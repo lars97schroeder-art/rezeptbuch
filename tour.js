@@ -169,3 +169,91 @@ function replayTour(name) {
   localStorage.setItem(TOURS_SEEN_KEY, JSON.stringify(seen));
   maybeTour(name);
 }
+
+/* ---------- App auf den Startbildschirm: Anleitung je Handy ---------- */
+
+const INSTALL_SKIP_KEY = 'rezeptbuch-install-skipped';
+let installPrompt = null; // Android/Chrome: echter "Installieren"-Dialog, falls der Browser ihn anbietet
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+
+const isInstalledApp = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+function phoneKind() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (ios) return /CriOS|FxiOS|EdgiOS/.test(ua) ? 'ios-other' : 'ios-safari';
+  if (/Android/.test(ua)) return /SamsungBrowser/.test(ua) ? 'android-samsung' : 'android';
+  return 'desktop';
+}
+
+const SHARE_ICON = '<svg class="install-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
+const PLUS_ICON = '<svg class="install-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+const DOTS_ICON = '<b class="install-key">⋮</b>';
+
+const INSTALL_STEPS = {
+  'ios-safari': [
+    `Tippe unten in Safari auf <b>Teilen</b> ${SHARE_ICON}`,
+    `Scroll etwas runter und tippe auf <b>„Zum Home-Bildschirm“</b> ${PLUS_ICON}`,
+    'Tippe oben rechts auf <b>„Hinzufügen“</b>',
+    'Öffne die Schlemmerliste ab jetzt über das neue Symbol auf deinem Home-Bildschirm',
+  ],
+  'ios-other': [
+    `Tippe oben in der Adressleiste auf <b>Teilen</b> ${SHARE_ICON}`,
+    `Tippe auf <b>„Zum Home-Bildschirm“</b> ${PLUS_ICON}. Fehlt der Punkt, öffne den Link in Safari.`,
+    'Tippe auf <b>„Hinzufügen“</b>',
+    'Öffne die Schlemmerliste ab jetzt über das neue Symbol auf deinem Home-Bildschirm',
+  ],
+  'android': [
+    `Tippe oben rechts im Browser auf das Menü ${DOTS_ICON}`,
+    'Tippe auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b>',
+    'Bestätige mit <b>„Installieren“</b> bzw. <b>„Hinzufügen“</b>',
+    'Öffne die Schlemmerliste ab jetzt über das neue Symbol auf deinem Startbildschirm',
+  ],
+  'android-samsung': [
+    'Tippe unten rechts auf das Menü <b class="install-key">≡</b>',
+    'Tippe auf <b>„Seite hinzufügen zu“</b> und dann <b>„Startbildschirm“</b>',
+    'Bestätige mit <b>„Hinzufügen“</b>',
+    'Öffne die Schlemmerliste ab jetzt über das neue Symbol auf deinem Startbildschirm',
+  ],
+};
+
+// Beim allerersten Start im Browser: erst installieren, dann Name usw.
+// (Auf dem iPhone hat die Home-Bildschirm-App einen eigenen Speicher – was man vorher im Browser eingibt, ist dort weg.)
+function needsInstallGuide() {
+  return !isInstalledApp() && phoneKind() !== 'desktop' && localStorage.getItem(INSTALL_SKIP_KEY) !== 'true';
+}
+
+function openInstallGuide({ first = false, onDone } = {}) {
+  const kind = phoneKind();
+  const steps = INSTALL_STEPS[kind] || INSTALL_STEPS['ios-safari'];
+  const box = document.createElement('div');
+  box.className = first ? 'setup install-guide' : 'ed-modal-overlay install-guide';
+  box.innerHTML = `<div class="${first ? 'setup-card' : 'ed-modal'}">
+    ${first ? '<div class="install-hero">👨🏻‍🍳👩🏼‍🍳</div>' : ''}
+    <h3>${first ? 'Willkommen!' : 'App auf den Startbildschirm'}</h3>
+    <p class="setup-intro">${first ? 'Hol dir die Schlemmerliste als App auf dein Handy. Dann ist sie immer mit einem Tipp da – wie jede andere App.' : 'So hast du die Schlemmerliste immer mit einem Tipp griffbereit.'}</p>
+    ${installPrompt ? '<button type="button" class="install-now">📲 Jetzt installieren</button><p class="install-or">oder von Hand:</p>' : ''}
+    <ol class="install-steps">${steps.map(s => `<li>${s}</li>`).join('')}</ol>
+    ${kind.startsWith('ios') && first ? '<p class="setup-help">Wichtig: Gib deinen Namen erst in der App auf dem Home-Bildschirm ein. Was du hier im Browser eingibst, kennt die App dort nicht.</p>' : ''}
+    <div class="ed-modal-buttons install-buttons">
+      <button type="button" class="ed-modal-cancel install-later">${first ? 'Erstmal im Browser weiter' : 'Schließen'}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); onDone?.(); };
+  box.querySelector('.install-later').onclick = () => {
+    if (first) localStorage.setItem(INSTALL_SKIP_KEY, 'true');
+    close();
+  };
+  if (!first) box.addEventListener('click', e => { if (e.target === box) close(); });
+  box.querySelector('.install-now')?.addEventListener('click', async () => {
+    const prompt = installPrompt;
+    installPrompt = null;
+    prompt.prompt();
+    const { outcome } = await prompt.userChoice.catch(() => ({}));
+    if (outcome === 'accepted') {
+      box.querySelector('.setup-intro').textContent = 'Super! Öffne die Schlemmerliste jetzt über das neue Symbol auf deinem Startbildschirm.';
+      box.querySelector('.install-now')?.remove();
+    }
+  });
+}

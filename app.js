@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-12-17T10:00:00+01:00';
+const APP_BUILD_TIME = '2026-12-17T11:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -3815,8 +3815,11 @@ renderModeUI();
 loadLocal();
 render();
 // Erster Start auf diesem Gerät (oder nach dem Update): nach dem Namen fragen
-if (!userName()) openNameDialog();
-else continueSetup();
+if (!userName()) {
+  // Im Handy-Browser zuerst zeigen, wie die App auf den Startbildschirm kommt
+  if (needsInstallGuide()) openInstallGuide({ first: true, onDone: openNameDialog });
+  else openNameDialog();
+} else continueSetup();
 // Einführung für die Startseite, sobald Einrichtung und Dialoge erledigt sind
 maybeTour('start');
 
