@@ -3596,3 +3596,7 @@ a.ed-modal-ok { padding: 10px 18px; border-radius: var(--r-sm); font-size: calc(
 .token-share-more { margin-top: 10px; }
 .token-share-more summary { cursor: pointer; color: var(--muted); font-size: calc(13px * var(--fs, 1)); }
 .token-share-more[open] summary { margin-bottom: 8px; }
+
+/* Hinweise unten fangen keine Tipps ab (lagen z. B. über "Speichern"); nur ihre Knöpfe sind antippbar */
+#toast { pointer-events: none; }
+#toast button, #toast a { pointer-events: auto; }
