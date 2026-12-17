@@ -17,6 +17,7 @@ const SHELL_FILES = [
   'wishes.js',
   'ux.js',
   'delight.js',
+  'tour.js',
   'style.css',
   'fonts/fraunces-latin.woff2',
   'fonts/fraunces-italic-latin.woff2',

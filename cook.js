@@ -409,6 +409,7 @@ function openHelp() {
     <button class="detail-close" aria-label="Zurück">←</button>
     <div class="ed-body settings-body">
       <h2>Hilfe und Gesten</h2>
+      <button type="button" class="set-row nav main tour-replay"><span class="set-text"><span class="set-title">👋 Einführung nochmal ansehen</span><span class="set-hint">Die kurze Tour über die Startseite</span></span></button>
       ${helpTopic('Food Match', 'Wenn keiner weiß, was es geben soll', [
         ['So läuft es', [
           ['Karten wischen', 'Du bekommst Rezepte in zufälliger Reihenfolge: aus dem gewählten Bereich, passend zu Kategorie und Suche auf der Startseite.', '1'],
@@ -460,6 +461,7 @@ function openHelp() {
           ['Kopieren', 'Einstellungen → Rezepte → Rezepte verwalten: ankreuzen und in eine andere Bibliothek kopieren.']]]])}
     </div>`;
   el.querySelector('.detail-close').onclick = () => closeOverlay();
+  el.querySelector('.tour-replay').onclick = () => { goHome(); replayTour('start'); };
   el.hidden = false;
   el.scrollTop = 0;
   document.body.style.overflow = 'hidden';
