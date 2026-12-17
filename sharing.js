@@ -107,7 +107,8 @@ function openJoinDialog(first = false) {
     ${first ? '<p class="setup-help">Noch keinen Code? Frag Lars, dann bekommst du deine eigene Bibliothek.</p>' : ''}
   </form>`;
   document.body.appendChild(box);
-  box.querySelector('.ed-modal-cancel')?.addEventListener('click', () => box.remove());
+  box.querySelector('.ed-modal-cancel')?.addEventListener('click', () => { localStorage.removeItem(INVITE_KEY); box.remove(); });
+  if (pendingInvite()) box.querySelector('input[name=code]').value = pendingInvite();
 
   const form = box.querySelector('form');
   const ok = box.querySelector('.ed-modal-ok');
@@ -138,12 +139,14 @@ function openJoinDialog(first = false) {
           return;
         }
         rememberLibrary({ ...code, name: file.json.libraryName || 'Bibliothek' });
+        localStorage.removeItem(INVITE_KEY);
       } else {
         const name = form.elements.title.value.trim().replace(/\s+/g, ' ');
         if (!name) throw new Error('Bitte einen Namen eingeben');
         toast('Richte ein …');
         await setUpLibrary(pending.repo, pending.token, name);
         rememberLibrary({ ...pending, name });
+        localStorage.removeItem(INVITE_KEY);
         // nach dem Neuladen Klassiker anbieten (nicht für die erste Bibliothek)
         const chosen = localStorage.getItem(ACTIVE_LIBRARY_KEY);
         if (chosen !== 'main') localStorage.setItem(libKey(CLASSICS_OFFER, { id: chosen }), 'true');
@@ -157,6 +160,65 @@ function openJoinDialog(first = false) {
   };
 }
 
+/* ---------- Einladungslink: der Code steckt schon im Link ---------- */
+
+const INVITE_KEY = 'rezeptbuch-invite-code';
+
+// Link wie https://…/#code=SL1.… – der Teil nach # geht nie an den Server
+function inviteLink(code) {
+  return location.origin + location.pathname.replace(/index\.html$/, '') + '#code=' + code;
+}
+
+// Code aus dem Link merken. Im Browser bleibt er in der Adresse stehen, damit
+// "Zum Home-Bildschirm" ihn mitnimmt; in der App wird er aus der Adresse entfernt.
+function readInviteFromLink() {
+  const m = location.hash.match(/(?:^#|&)code=([^&]+)/);
+  if (m) {
+    const text = decodeURIComponent(m[1]);
+    if (decodeLibraryCode(text)) localStorage.setItem(INVITE_KEY, text);
+    if (typeof isInstalledApp === 'function' && isInstalledApp()) history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  return localStorage.getItem(INVITE_KEY);
+}
+const pendingInvite = () => localStorage.getItem(INVITE_KEY);
+
+// iPhone: Die Home-Bildschirm-App startet mit eigenem Speicher. Damit sie den Code
+// trotzdem kennt, zeigt ihr Start-Link (im Manifest) auf den Einladungslink.
+function carryInviteIntoHomeScreenApp() {
+  const code = pendingInvite();
+  const link = document.querySelector('link[rel=manifest]');
+  if (!code || !link || (typeof isInstalledApp === 'function' && isInstalledApp())) return;
+  const abs = path => new URL(path, location.href).href;
+  fetch(link.href).then(r => r.json()).then(m => {
+    m.start_url = inviteLink(code);
+    m.scope = abs(m.scope || './');
+    m.icons = (m.icons || []).map(i => ({ ...i, src: abs(i.src) }));
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
+  }).catch(() => {});
+}
+
+// Mit dem Code aus dem Link beitreten, ohne nach dem Code zu fragen.
+// true = erledigt (App lädt neu); false = doch fragen (leere Bibliothek, Code kaputt, offline)
+async function joinWithInvite() {
+  const code = decodeLibraryCode(pendingInvite() || '');
+  if (!code) { localStorage.removeItem(INVITE_KEY); return false; }
+  const known = libraries().find(l => l.repo === code.repo);
+  if (known) { localStorage.removeItem(INVITE_KEY); return false; }
+  toast('Du wirst eingeladen …');
+  try {
+    if (!await tokenCanWrite(code.repo, code.token)) throw new Error('Code ungültig');
+    const file = await readRepoFile(code.repo, code.token, 'data/recipes.json');
+    if (!file) return false; // leere Bibliothek: erst benennen, das geht im Dialog
+    rememberLibrary({ ...code, name: file.json.libraryName || 'Bibliothek' });
+    localStorage.removeItem(INVITE_KEY);
+    reloadApp();
+    return true;
+  } catch (err) {
+    toast(err instanceof TypeError ? 'Keine Verbindung. Bitte Internet prüfen' : 'Der Einladungslink funktioniert nicht mehr. Bitte den Code eingeben');
+    return false;
+  }
+}
+
 /* ---------- Teilen ---------- */
 
 function showCodeDialog(title, code, introHTML) {
@@ -167,14 +229,24 @@ function showCodeDialog(title, code, introHTML) {
       <button class="token-share-close" aria-label="Schließen">✕</button>
       <h3>${esc(title)}</h3>
       ${introHTML}
-      <input type="text" readonly value="${esc(code)}" class="token-share-input">
-      ${navigator.share ? '<button class="token-share-copy token-share-send">Code verschicken</button>' : ''}
-      <button class="token-share-copy token-share-clip">Code kopieren</button>
-      <p class="token-share-hint">Eingeben: App öffnen, Namen eintragen, Code einfügen. Wer schon dabei ist: Einstellungen → Bibliotheken → Code eingeben.</p>
+      ${navigator.share ? '<button class="token-share-copy token-share-invite">💌 Einladungslink verschicken</button>' : ''}
+      <button class="token-share-copy token-share-invite-clip">Einladungslink kopieren</button>
+      <p class="token-share-hint">Wer den Link öffnet, gibt nur noch den Namen ein und ist direkt drin.</p>
+      <details class="token-share-more"><summary>Nur den Code anzeigen</summary>
+        <input type="text" readonly value="${esc(code)}" class="token-share-input">
+        <button class="token-share-copy token-share-clip">Code kopieren</button>
+        <p class="token-share-hint">Für alle, die die App schon haben: Einstellungen → Bibliotheken → Code eingeben.</p>
+      </details>
     </div>`;
   document.body.appendChild(modal);
   modal.querySelector('.token-share-close').onclick = () => modal.remove();
-  modal.querySelector('.token-share-send')?.addEventListener('click', () => navigator.share({ text: code }).catch(() => {}));
+  const link = inviteLink(code);
+  modal.querySelector('.token-share-invite')?.addEventListener('click', () =>
+    navigator.share({ text: `Komm in unsere Schlemmerliste ${libraryName() ? '„' + libraryName() + '“ ' : ''}🍝`, url: link }).catch(() => {}));
+  modal.querySelector('.token-share-invite-clip').onclick = async () => {
+    try { await navigator.clipboard.writeText(link); toast('Link kopiert ✓'); }
+    catch (e) { toast('Kopieren ging nicht'); }
+  };
   modal.querySelector('.token-share-clip').onclick = async () => {
     try { await navigator.clipboard.writeText(code); }
     catch (e) { modal.querySelector('.token-share-input').select(); document.execCommand('copy'); }

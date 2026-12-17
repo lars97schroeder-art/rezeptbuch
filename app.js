@@ -2,7 +2,7 @@
 
 // FUNKTIONALITÄTEN-TIMESTAMP: bei JEDER Code-Änderung aktualisieren (App allgemein, Wochenplan, Tindern)
 // ISO-Format mit Berlin-Zeitzone, Vergleich läuft über Datums-Parsing (nie String-Vergleich!)
-const APP_BUILD_TIME = '2026-12-17T11:00:00+01:00';
+const APP_BUILD_TIME = '2026-12-17T12:00:00+01:00';
 
 // Alte index.html aus dem Zwischenspeicher (ohne libraries.js): einmal frisch laden
 if (typeof libKey !== 'function' && !location.search.includes('force')) {
@@ -3776,9 +3776,20 @@ function offerMove() {
 }
 
 // Nach dem Namen: ohne Bibliothek erst einen Code erfragen
-function continueSetup() {
-  if (!activeLibrary().repo) openJoinDialog(true);
-  else { offerMove(); offerClassics(); }
+async function continueSetup() {
+  if (!activeLibrary().repo) {
+    // Code aus dem Einladungslink: still beitreten, nur bei Problemen nachfragen
+    if (pendingInvite() && await joinWithInvite()) return;
+    openJoinDialog(true);
+  } else {
+    // Schon dabei und Einladung zu einer weiteren Bibliothek: Dialog mit eingetragenem Code
+    if (pendingInvite()) {
+      const code = decodeLibraryCode(pendingInvite());
+      if (code && !libraries().some(l => l.repo === code.repo)) return openJoinDialog();
+      localStorage.removeItem(INVITE_KEY);
+    }
+    offerMove(); offerClassics();
+  }
 }
 
 // Neuer Name für die Bibliothek: gilt für alle, die sie nutzen
@@ -3808,6 +3819,9 @@ function openLibraryNameDialog() {
 }
 
 /* ---------- App-Start ---------- */
+
+// Einladungslink (#code=…) merken, bevor irgendetwas anderes passiert
+if (readInviteFromLink() && /iPhone|iPad|iPod/.test(navigator.userAgent)) carryInviteIntoHomeScreenApp();
 
 // Lokale Daten sofort anzeigen — kein automatischer Reload mehr
 renderLibraryTitle();

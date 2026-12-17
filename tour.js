@@ -235,6 +235,7 @@ function openInstallGuide({ first = false, onDone } = {}) {
     ${installPrompt ? '<button type="button" class="install-now">📲 Jetzt installieren</button><p class="install-or">oder von Hand:</p>' : ''}
     <ol class="install-steps">${steps.map(s => `<li>${s}</li>`).join('')}</ol>
     ${kind.startsWith('ios') && first ? '<p class="setup-help">Wichtig: Gib deinen Namen erst in der App auf dem Home-Bildschirm ein. Was du hier im Browser eingibst, kennt die App dort nicht.</p>' : ''}
+    ${kind.startsWith('ios') && first && pendingInvite() ? '<button type="button" class="install-copy-code">Einladungscode kopieren</button><p class="install-or">Nur falls die App danach fragt: einfach einfügen.</p>' : ''}
     <div class="ed-modal-buttons install-buttons">
       <button type="button" class="ed-modal-cancel install-later">${first ? 'Erstmal im Browser weiter' : 'Schließen'}</button>
     </div>
@@ -246,6 +247,11 @@ function openInstallGuide({ first = false, onDone } = {}) {
     close();
   };
   if (!first) box.addEventListener('click', e => { if (e.target === box) close(); });
+  box.querySelector('.install-copy-code')?.addEventListener('click', async e => {
+    e.stopPropagation();
+    try { await navigator.clipboard.writeText(pendingInvite()); toast('Code kopiert ✓'); }
+    catch (err) { toast('Kopieren ging nicht'); }
+  });
   box.querySelector('.install-now')?.addEventListener('click', async () => {
     const prompt = installPrompt;
     installPrompt = null;
