@@ -206,8 +206,67 @@ async function scanRecipePhotos(files) {
   }
 }
 
+// Instagram gibt Beitragstexte nicht heraus: gar nicht erst versuchen
+const isInstagramLink = url => /^https?:\/\/(www\.)?(instagram\.com|instagr\.am)\//i.test(String(url || '').trim());
+const INSTAGRAM_HINT = 'Instagram lässt sich leider nicht auslesen. Kopier die Beschreibung und nimm „Text“ – oder mach einen Screenshot und nimm „Foto hochladen“';
+
+// Text als Bild(er) – für den älteren KI-Dienst, der nur Fotos und Links kennt
+function textToImages(text) {
+  const W = 1000, PAD = 40, SIZE = 28, LINE = 40, MAX_H = 2400;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  ctx.font = `${SIZE}px -apple-system, Helvetica, Arial, sans-serif`;
+  const lines = [];
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/)) {
+      const next = line ? line + ' ' + word : word;
+      if (ctx.measureText(next).width > W - PAD * 2 && line) { lines.push(line); line = word; }
+      else line = next;
+    }
+    lines.push(line);
+  }
+  const perImage = Math.floor((MAX_H - PAD * 2) / LINE);
+  const images = [];
+  for (let i = 0; i < lines.length && images.length < 4; i += perImage) {
+    const chunk = lines.slice(i, i + perImage);
+    c.width = W;
+    c.height = PAD * 2 + chunk.length * LINE;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#000';
+    ctx.font = `${SIZE}px -apple-system, Helvetica, Arial, sans-serif`;
+    ctx.textBaseline = 'top';
+    chunk.forEach((l, k) => ctx.fillText(l, PAD, PAD + k * LINE));
+    images.push({ data: c.toDataURL('image/jpeg', 0.85).split(',')[1], mediaType: 'image/jpeg' });
+  }
+  return images;
+}
+
+// Eingefügten Text per KI in ein Rezept verwandeln
+async function scanRecipeText(text) {
+  setAiScanBusy(true, 'Rezept wird aus dem Text erkannt …');
+  try {
+    let found;
+    try {
+      found = await askScanService({ text });
+    } catch (err) {
+      // älterer Dienst kennt "text" noch nicht → als Bild schicken
+      if (!/Kein Foto und kein Link/.test(err.message)) throw err;
+      found = await askScanService({ images: textToImages(text) });
+    }
+    applyScanResult(found);
+    toast('✓ Rezept erkannt — bitte kurz prüfen');
+  } catch (err) {
+    showScanError(err.message);
+  } finally {
+    setAiScanBusy(false);
+  }
+}
+
 // Rezept-Link per KI (Cloudflare-Worker + Claude) auslesen und Editor-Felder befüllen
 async function scanRecipeUrl(url) {
+  if (isInstagramLink(url)) return showScanError(INSTAGRAM_HINT);
   setAiScanBusy(true, 'Rezept wird von der Seite ausgelesen …');
   try {
     applyScanResult(await askScanService({ url }));
@@ -407,20 +466,26 @@ function openEditor(id) {
     <div class="ai-scan-box">
       <div class="ai-scan-head">
         <div class="ai-scan-label" id="ai-scan-label">${AI_SCAN_LABEL}</div>
-        <div class="ai-scan-sub">Link oder Foto vom Rezepttext – die KI füllt die Felder unten aus.</div>
+        <div class="ai-scan-sub">Link, Text oder Foto vom Rezept – die KI füllt die Felder unten aus.</div>
       </div>
       <div class="ai-scan-buttons">
         <button type="button" class="ed-scan-link-btn">🔗 Link</button>
+        <button type="button" class="ed-scan-text-btn">📝 Text</button>
         <button type="button" class="ed-scan-take">📷 Foto aufnehmen</button>
         <button type="button" class="ed-scan-pick">🖼️ Foto hochladen</button>
       </div>
       <input type="file" id="ed-scan-camera" accept="image/*" capture="environment" hidden>
       <input type="file" id="ed-scan-input" accept="image/*" multiple hidden>
       <div class="ed-scan-link-row" hidden>
-        <input type="url" id="ed-scan-link-input" placeholder="Link: Webseite oder Instagram" autocomplete="off" autocapitalize="off">
+        <input type="url" id="ed-scan-link-input" placeholder="Link zur Rezept-Webseite" autocomplete="off" autocapitalize="off">
         <button type="button" class="ed-scan-link-go">Los</button>
       </div>
-      <div class="ai-scan-hint">Instagram: im Beitrag auf Teilen → Link kopieren, dann hier auf „Link“. Steht das Rezept in den Kommentaren oder nur im Video, mach Screenshots und nimm „Foto hochladen“ – auch mehrere auf einmal.</div>
+      <div class="ed-scan-insta" hidden>Instagram lässt sich leider nicht auslesen. Kopier die Beschreibung und tippe auf <button type="button" class="ed-scan-to-text">📝 Text</button> – oder mach einen Screenshot und nimm „Foto hochladen“.</div>
+      <div class="ed-scan-text-row" hidden>
+        <textarea id="ed-scan-text-input" rows="5" placeholder="Rezepttext hier einfügen – z. B. eine kopierte Beschreibung oder Nachricht"></textarea>
+        <button type="button" class="ed-scan-text-go">Rezept erkennen</button>
+      </div>
+      <div class="ai-scan-hint">Rezept von Instagram? Screenshot von der Beschreibung machen und „Foto hochladen“ nehmen – auch mehrere auf einmal. Oder den Text kopieren und „Text“ nehmen.</div>
       <div class="ai-scan-progress" id="ai-scan-progress" hidden><div class="ai-scan-progress-bar"></div></div>
       <div class="ai-scan-error" id="ai-scan-error" role="alert" hidden></div>
     </div>
@@ -514,13 +579,25 @@ function openEditor(id) {
   if (scanLinkBtn) {
     const linkRow = el.querySelector('.ed-scan-link-row');
     const linkInput = el.querySelector('#ed-scan-link-input');
+    const goBtn = el.querySelector('.ed-scan-link-go');
+    const instaHint = el.querySelector('.ed-scan-insta');
+    // Instagram-Link: "Los" ausgrauen und den Weg zeigen, der funktioniert
+    const checkInsta = () => {
+      const insta = isInstagramLink(linkInput.value);
+      instaHint.hidden = !insta;
+      goBtn.disabled = insta;
+      return insta;
+    };
+    linkInput.addEventListener('input', checkInsta);
     const go = async () => {
       const url = linkInput.value.trim();
       if (!url) return toast('Bitte einen Link einfügen');
+      if (checkInsta()) return;
       await scanRecipeUrl(url);
     };
     const isLink = text => /^https?:\/\/\S+$/i.test(String(text || '').trim());
     scanLinkBtn.onclick = async () => {
+      textRow.hidden = true;
       linkRow.hidden = false;
       linkInput.focus();
       // Kopierten Link gleich übernehmen (das iPhone fragt einmal "Einfügen")
@@ -534,7 +611,28 @@ function openEditor(id) {
     };
     // Eingefügter Link startet sofort
     linkInput.addEventListener('paste', () => setTimeout(() => { if (isLink(linkInput.value)) go(); }, 0));
-    el.querySelector('.ed-scan-link-go').onclick = go;
+    goBtn.onclick = go;
+
+    // Text einfügen
+    const textRow = el.querySelector('.ed-scan-text-row');
+    const textInput = el.querySelector('#ed-scan-text-input');
+    const openText = async () => {
+      linkRow.hidden = true;
+      instaHint.hidden = true;
+      textRow.hidden = false;
+      textInput.focus();
+      try {
+        const copied = (await navigator.clipboard?.readText?.())?.trim();
+        if (copied && !isLink(copied) && !textInput.value) textInput.value = copied;
+      } catch (e) { /* von Hand einfügen */ }
+    };
+    el.querySelector('.ed-scan-text-btn').onclick = openText;
+    el.querySelector('.ed-scan-to-text').onclick = () => { linkInput.value = ''; goBtn.disabled = false; openText(); };
+    el.querySelector('.ed-scan-text-go').onclick = () => {
+      const text = textInput.value.trim();
+      if (text.length < 20) return toast('Bitte erst den Rezepttext einfügen');
+      scanRecipeText(text);
+    };
   }
 
   wirePhotoButtons($('#ed-photo-add'), async files => {

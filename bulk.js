@@ -65,6 +65,7 @@ async function checkBulk(el) {
     let entry;
     if (line.url) {
       try {
+        if (isInstagramLink(line.url)) throw new Error(INSTAGRAM_HINT);
         const found = await askScanService({ url: line.url });
         if (!found.title) throw new Error('Kein Titel gefunden');
         entry = {

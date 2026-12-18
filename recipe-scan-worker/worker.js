@@ -7,7 +7,7 @@
 //    Anthropic-API-Key liegt als Secret (wrangler secret put ANTHROPIC_API_KEY)
 //    und wird dem Browser nie sichtbar.
 
-import { readRecipeFromLink, LinkError } from './link.js';
+import { readRecipeFromLink, readRecipeFromText, LinkError } from './link.js';
 import { askClaude, ClaudeError } from './claude.js';
 import { handleWish } from './wishes.js';
 
@@ -112,7 +112,7 @@ export default {
 
     // "images" (mehrere Fotos, z.B. mehrseitiges Rezept) oder das ältere
     // einzelne "image" — beide werden unterstützt
-    const { image, mediaType, images, url, token, repo } = body || {};
+    const { image, mediaType, images, url, text, token, repo } = body || {};
     if (!await hasAccess(token, repo)) {
       return new Response(JSON.stringify({ error: 'Kein Zugang: Bitte App updaten und Token in den Einstellungen prüfen' }),
         { status: 401, headers: { ...headers, 'Content-Type': 'application/json' } });
@@ -127,7 +127,7 @@ export default {
       ? images
       : (image ? [{ data: image, mediaType: mediaType || 'image/jpeg' }] : []);
 
-    if (!imageList.length && !url) {
+    if (!imageList.length && !url && !text) {
       return new Response(JSON.stringify({ error: 'Kein Foto und kein Link übergeben' }),
         { status: 400, headers: { ...headers, 'Content-Type': 'application/json' } });
     }
@@ -135,7 +135,10 @@ export default {
     if (!imageList.length) {
       const json = { ...headers, 'Content-Type': 'application/json' };
       try {
-        return new Response(JSON.stringify(await readRecipeFromLink(url, env, SCHEMA)), { headers: json });
+        const recipe = typeof text === 'string' && text.trim()
+          ? await readRecipeFromText(text, env, SCHEMA)
+          : await readRecipeFromLink(url, env, SCHEMA);
+        return new Response(JSON.stringify(recipe), { headers: json });
       } catch (err) {
         if (!(err instanceof LinkError)) console.error(err);
         const message = err instanceof LinkError ? err.message : 'Rezept konnte nicht ausgelesen werden';

@@ -15,35 +15,40 @@ const MAX_TEXT_CHARS = 14000; // hält den Verbrauch pro Rezept klein
 
 export class LinkError extends Error {}
 
-const LINK_PROMPT = 'Du überträgst Rezepte aus Webseiten-Text. Antworte auf Deutsch. Übernimm nur, was im Text steht, und erfinde nichts. '
+const LINK_PROMPT = 'Du überträgst Rezepte aus Text (Webseite, Beitrag, Nachricht). Antworte auf Deutsch. Übernimm nur, was im Text steht, und erfinde nichts. '
   + 'ingredients: eine Zutat pro Eintrag mit Menge. steps: ein Zubereitungsschritt pro Eintrag. '
   + 'time: gesamte Dauer in Minuten, z. B. "90 Min". Fehlen Zeit oder Portionen, lasse sie leer. Steht kein Rezept im Text, gib leere Listen zurück. emoji: ein passendes Emoji.';
 
 export async function readRecipeFromLink(url, env, schema) {
   const target = parseLink(url);
-  const insta = instagramCode(target);
-  let text;
-  if (insta) {
-    text = await instagramText(insta);
-  } else {
-    const html = await loadPage(target);
-    const structured = fromStructuredData(html);
-    if (structured) return structured;
-    text = pageText(html);
-  }
-  if (text.length < 80) {
-    throw new LinkError(insta
-      ? 'Bei diesem Instagram-Beitrag ist keine Beschreibung lesbar. Mach am besten einen Screenshot vom Rezept'
-      : 'Auf der Seite ist kein Text lesbar. Nimm ein Foto oder einen Screenshot');
-  }
+  // Instagram gibt Beitragstexte ohne Anmeldung nicht heraus (getestet 12/2026:
+  // Seite, Einbettung und oEmbed liefern keine Caption)
+  if (instagramCode(target)) throw new LinkError(INSTAGRAM_HINT);
+  const html = await loadPage(target);
+  const structured = fromStructuredData(html);
+  if (structured) return structured;
+  const text = pageText(html);
+  if (text.length < 80) throw new LinkError('Auf der Seite ist kein Text lesbar. Nimm ein Foto oder einen Screenshot');
+  return fromText(text, env, schema, 'Auf der Seite wurde kein Rezept gefunden');
+}
 
-  // Erst gratis, dann Claude als Ersatz
+export const INSTAGRAM_HINT = 'Instagram lässt sich leider nicht auslesen. Kopier die Beschreibung und nimm „Text einfügen“ – oder mach einen Screenshot und nimm „Foto hochladen“';
+
+// Eingefügter Text (z. B. kopierte Instagram-Beschreibung, Nachricht, Notiz)
+export async function readRecipeFromText(raw, env, schema) {
+  const text = String(raw || '').trim().slice(0, MAX_TEXT_CHARS);
+  if (text.length < 20) throw new LinkError('Der Text ist zu kurz für ein Rezept');
+  return fromText(text, env, schema, 'In dem Text wurde kein Rezept gefunden');
+}
+
+// Erst gratis, dann Claude als Ersatz
+async function fromText(text, env, schema, notFound) {
   try {
     return await fromFreeAI(text, env, schema);
   } catch (err) {
     console.warn('Gratis-KI ohne Ergebnis, Claude übernimmt:', err?.message);
   }
-  return fromClaude(text, env, schema, insta);
+  return fromClaude(text, env, schema, notFound);
 }
 
 function parseLink(url) {
@@ -152,27 +157,8 @@ export function instagramCode(target) {
   return target.pathname.match(/^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([\w-]{5,})/)?.[1] || null;
 }
 
-const metaContent = (html, name) => html.match(new RegExp(
-  `<meta[^>]+(?:property|name)=["']${name}["'][^>]*content=["']([^"']*)["']`, 'i'))?.[1]
-  || html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${name}["']`, 'i'))?.[1] || '';
-
 // Die Einbett-Ansicht ist für Webseiten gedacht und braucht keinen Login.
 // Dazu die Kurzbeschreibung der normalen Seite, falls sie mitgeliefert wird.
-async function instagramText(code) {
-  const parts = [];
-  try {
-    const embed = await loadPage(new URL(`https://www.instagram.com/p/${code}/embed/captioned/`));
-    parts.push(pageText(embed));
-  } catch (err) { console.warn('Instagram-Einbettung nicht lesbar:', err?.message); }
-  try {
-    const page = await loadPage(new URL(`https://www.instagram.com/p/${code}/`));
-    parts.push(clean(metaContent(page, 'og:description')), clean(metaContent(page, 'og:title')));
-  } catch (err) { console.warn('Instagram-Seite nicht lesbar:', err?.message); }
-  const text = parts.filter(Boolean).join('\n').slice(0, MAX_TEXT_CHARS);
-  if (!text) throw new LinkError('Instagram lässt den Beitrag gerade nicht abrufen. Mach am besten einen Screenshot vom Rezept');
-  return text;
-}
-
 /* ---------- 2. Gratis-KI ---------- */
 
 export function pageText(html) {
@@ -207,18 +193,14 @@ async function fromFreeAI(text, env, schema) {
 
 /* ---------- 3. Claude als Ersatz ---------- */
 
-async function fromClaude(text, env, schema, insta) {
+async function fromClaude(text, env, schema, notFound) {
   let recipe;
   try {
-    recipe = await askClaude(env, [{ type: 'text', text: `${LINK_PROMPT}\n\nText der Seite:\n${text}` }], schema);
+    recipe = await askClaude(env, [{ type: 'text', text: `${LINK_PROMPT}\n\nText:\n${text}` }], schema);
   } catch (err) {
     if (err instanceof ClaudeError) throw new LinkError(err.message);
     throw err;
   }
-  if (!hasRecipe(recipe)) {
-    throw new LinkError(insta
-      ? 'In der Beschreibung steht kein Rezept. Steht es nur im Video, mach am besten Screenshots davon'
-      : 'Auf der Seite wurde kein Rezept gefunden');
-  }
+  if (!hasRecipe(recipe)) throw new LinkError(notFound);
   return recipe;
 }
